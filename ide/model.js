@@ -148,10 +148,12 @@
 
   // ------------------------------------------------------------------ Sheet
   class Sheet {
-    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); }
+    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; }
     get(r, c) { return this.cells.get(key(r, c)) || null; }
     // a cell exists while it holds a value, a formula or a style
     set(r, c, cell) { if (cell == null || (cell.v == null && cell.f == null && !cell.s)) this.cells.delete(key(r, c)); else this.cells.set(key(r, c), cell); }
+    // the merged block that contains a cell, or null
+    mergeAt(r, c) { for (const m of this.merges) if (r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2) return m; return null; }
     // the style a cell without one of its own would have: its row's, else its column's
     defaultStyle(r, c) { return this.rowStyles.get(r) || this.colStyles.get(c) || 0; }
     // bounding box of the used cells, or null
@@ -170,6 +172,8 @@
       if (Object.keys(cols).length) o.cols = cols;
       if (this.colStyles.size) o.colStyles = Object.fromEntries(this.colStyles);
       if (this.rowStyles.size) o.rowStyles = Object.fromEntries(this.rowStyles);
+      if (this.merges.length) o.merges = this.merges.map(m => [m.r1, m.c1, m.r2, m.c2]);
+      if (this.freeze.rows || this.freeze.cols) o.freeze = { ...this.freeze };
       return o;
     }
     static fromJSON(o) {
@@ -178,6 +182,8 @@
       sheet.rows.load(o.rows); sheet.cols.load(o.cols);
       for (const [k, v] of Object.entries(o.colStyles || {})) if (v) sheet.colStyles.set(Number(k), v);
       for (const [k, v] of Object.entries(o.rowStyles || {})) if (v) sheet.rowStyles.set(Number(k), v);
+      for (const m of o.merges || []) if (Array.isArray(m) && m.length === 4 && m[2] >= m[0] && m[3] >= m[1] && (m[2] > m[0] || m[3] > m[1])) sheet.merges.push({ r1: m[0], c1: m[1], r2: m[2], c2: m[3] });
+      if (o.freeze) sheet.freeze = { rows: Math.max(0, Math.min(1000, o.freeze.rows | 0)), cols: Math.max(0, Math.min(100, o.freeze.cols | 0)) };
       return sheet;
     }
   }
@@ -186,7 +192,7 @@
   // A group is one user action: { cells: [{ sheet, r, c, before, after }], sizes: [{ sheet, axis, index, before, after }] }.
   class History {
     constructor(limit) { this.limit = limit || 500; this.undoStack = []; this.redoStack = []; }
-    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
+    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length) && !(group.merges && group.merges.length) && !(group.freezes && group.freezes.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
     canUndo() { return this.undoStack.length > 0; }
     canRedo() { return this.redoStack.length > 0; }
     undo() { const g = this.undoStack.pop(); if (g) this.redoStack.push(g); return g || null; }
@@ -250,6 +256,39 @@
       const changed = group.cells.filter(ch => { const a = ch.before, b = ch.after; return !a || !b || a.f !== b.f || a.v !== b.v; });
       if (changed.length) this.engine.update(changed.map(ch => ({ sheet: ch.sheet, r: ch.r, c: ch.c })));
     }
+    // ---- merging and freezing
+    // mode: "merge" (one block), "across" (one block per row), "unmerge". The top-left cell keeps its content and style; the others are emptied.
+    mergeCells(sheetIndex, range, mode) {
+      const sheet = this.sheets[sheetIndex], before = sheet.merges.map(m => ({ ...m }));
+      const hits = m => m.r1 <= range.r2 && m.r2 >= range.r1 && m.c1 <= range.c2 && m.c2 >= range.c1;
+      const after = before.filter(m => !hits(m));
+      const edits = [];
+      if (mode !== "unmerge") {
+        const blocks = mode === "across" ? Array.from({ length: range.r2 - range.r1 + 1 }, (_, i) => ({ r1: range.r1 + i, r2: range.r1 + i, c1: range.c1, c2: range.c2 })) : [{ ...range }];
+        for (const b of blocks) {
+          if (b.r1 === b.r2 && b.c1 === b.c2) continue;
+          after.push(b);
+          const top = sheet.get(b.r1, b.c1);
+          for (let r = b.r1; r <= b.r2; r++) for (let c = b.c1; c <= b.c2; c++) {
+            if (r === b.r1 && c === b.c1) continue;
+            if (sheet.get(r, c)) edits.push({ r, c, cell: top && top.s ? { s: top.s } : null });
+          }
+        }
+      }
+      if (JSON.stringify(before) === JSON.stringify(after)) return null;
+      const group = this.edit(sheetIndex, edits);
+      sheet.merges = after;
+      group.merges = [{ sheet: sheetIndex, before, after: after.map(m => ({ ...m })) }];
+      if (this.history.undoStack[this.history.undoStack.length - 1] !== group) this.history.push(group);      // edit() skips a group with no cell changes
+      return group;
+    }
+    setFreeze(sheetIndex, rows, cols) {
+      const sheet = this.sheets[sheetIndex], before = { ...sheet.freeze }, after = { rows: Math.max(0, rows | 0), cols: Math.max(0, cols | 0) };
+      if (before.rows === after.rows && before.cols === after.cols) return null;
+      sheet.freeze = after;
+      const group = { cells: [], sizes: [], freezes: [{ sheet: sheetIndex, before, after: { ...after } }] };
+      this.history.push(group); return group;
+    }
     // ---- formatting
     // Apply a style patch to a range as one undoable action. Whole columns or rows set the default style of that
     // column or row (cells typed there later inherit it) as well as the cells that already exist.
@@ -306,6 +345,8 @@
       for (const ch of (undo ? [...group.cells].reverse() : group.cells)) this.sheets[ch.sheet].set(ch.r, ch.c, (undo ? ch.before : ch.after) && { ...(undo ? ch.before : ch.after) });
       for (const sz of group.sizes || []) this.sheets[sz.sheet][sz.axis].set(sz.index, undo ? sz.before : sz.after);
       for (const as of group.axisStyles || []) { const map = as.kind === "row" ? this.sheets[as.sheet].rowStyles : this.sheets[as.sheet].colStyles, id = undo ? as.before : as.after; if (id) map.set(as.index, id); else map.delete(as.index); }
+      for (const mg of group.merges || []) this.sheets[mg.sheet].merges = (undo ? mg.before : mg.after).map(m => ({ ...m }));
+      for (const fz of group.freezes || []) this.sheets[fz.sheet].freeze = { ...(undo ? fz.before : fz.after) };
       this._recalc(group);
       return group;
     }

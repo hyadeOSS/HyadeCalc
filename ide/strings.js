@@ -61,6 +61,8 @@ window.HyadeCalc.strings = {
     "hc.sheet.delete-text": "«{name}» e tutto il suo contenuto verranno eliminati. Non si può annullare.",
     "hc.formula.unreadable": "Non riesco a leggere questa formula.",
     "hc.formula.error": "Errore nella formula: {message}",
+    "hc.fmt.merge": "Unisci celle", "hc.fmt.merge-center": "Unisci e centra", "hc.fmt.merge-cells": "Unisci celle", "hc.fmt.merge-across": "Unisci per righe", "hc.fmt.unmerge": "Dividi celle",
+    "hc.fmt.freeze": "Blocca riquadri", "hc.fmt.freeze-here": "Blocca riquadri alla cella selezionata", "hc.fmt.freeze-row": "Blocca la prima riga", "hc.fmt.freeze-col": "Blocca la prima colonna", "hc.fmt.unfreeze": "Sblocca riquadri", "hc.freeze.too-big": "Verrebbe bloccata troppa parte della finestra.",
     "hc.format.too-big": "Sono troppe celle. Seleziona intere colonne o righe per formattarle tutte.",
     "hc.fmt.font": "Carattere", "hc.fmt.size": "Dimensione", "hc.fmt.smaller": "Più piccolo", "hc.fmt.bigger": "Più grande", "hc.fmt.bold": "Grassetto (Ctrl+B)", "hc.fmt.italic": "Corsivo (Ctrl+I)", "hc.fmt.underline": "Sottolineato (Ctrl+U)", "hc.fmt.strike": "Barrato",
     "hc.fmt.text-color": "Colore del testo", "hc.fmt.fill-color": "Colore di riempimento", "hc.fmt.automatic": "Automatico", "hc.fmt.no-fill": "Nessun riempimento", "hc.fmt.custom-color": "Altro",

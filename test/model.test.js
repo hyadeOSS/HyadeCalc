@@ -125,4 +125,26 @@ test("styles survive JSON, and old files without styles open", () => {
   const old = M.Workbook.fromJSON({ sheets: [{ name: "S", cells: { A1: { v: 1 } } }] }); assert.strictEqual(old.styles.length, 1);
 });
 test("sameCell sees a style change", () => { assert.ok(!M.sameCell({ v: 1 }, { v: 1, s: 2 })); assert.ok(M.sameCell({ v: 1, s: 2 }, { v: 1, s: 2 })); assert.ok(M.sameCell({ f: "A1", v: 3 }, { f: "A1" })); });
+test("merge cells: the top-left stays, the others are emptied, undo restores", () => {
+  const wb = new M.Workbook(); wb.edit(0, [{ r: 0, c: 0, cell: { v: "a" } }, { r: 0, c: 1, cell: { v: "b" } }, { r: 1, c: 0, cell: { v: "c" } }]);
+  wb.mergeCells(0, { r1: 0, c1: 0, r2: 1, c2: 1 }, "merge");
+  assert.deepStrictEqual(wb.sheet(0).merges, [{ r1: 0, c1: 0, r2: 1, c2: 1 }]); assert.strictEqual(wb.sheet(0).get(0, 0).v, "a"); assert.strictEqual(wb.sheet(0).get(0, 1), null); assert.strictEqual(wb.sheet(0).get(1, 0), null);
+  assert.deepStrictEqual(wb.sheet(0).mergeAt(1, 1), { r1: 0, c1: 0, r2: 1, c2: 1 }); assert.strictEqual(wb.sheet(0).mergeAt(2, 2), null);
+  wb.undo(); assert.deepStrictEqual(wb.sheet(0).merges, []); assert.strictEqual(wb.sheet(0).get(0, 1).v, "b"); assert.strictEqual(wb.sheet(0).get(1, 0).v, "c");
+  wb.redo(); assert.strictEqual(wb.sheet(0).merges.length, 1);
+  wb.mergeCells(0, { r1: 0, c1: 0, r2: 0, c2: 0 }, "unmerge"); assert.strictEqual(wb.sheet(0).merges.length, 0, "unmerge by touching any cell of the block");
+  wb.undo(); assert.strictEqual(wb.sheet(0).merges.length, 1);
+});
+test("merge across, a single cell, and overlapping merges", () => {
+  const wb = new M.Workbook(); wb.mergeCells(0, { r1: 0, c1: 0, r2: 2, c2: 1 }, "across");
+  assert.strictEqual(wb.sheet(0).merges.length, 3, "one block per row"); assert.strictEqual(wb.mergeCells(0, { r1: 5, c1: 5, r2: 5, c2: 5 }, "merge"), null, "one cell is not a merge");
+  wb.mergeCells(0, { r1: 0, c1: 0, r2: 5, c2: 5 }, "merge"); assert.strictEqual(wb.sheet(0).merges.length, 1, "a new merge replaces the ones it covers");
+});
+test("merges and freeze survive JSON", () => {
+  const wb = new M.Workbook(); wb.mergeCells(0, { r1: 1, c1: 1, r2: 2, c2: 3 }, "merge"); wb.setFreeze(0, 2, 1);
+  const back = M.Workbook.fromJSON(JSON.parse(JSON.stringify(wb.toJSON())));
+  assert.deepStrictEqual(back.sheet(0).merges, [{ r1: 1, c1: 1, r2: 2, c2: 3 }]); assert.deepStrictEqual(back.sheet(0).freeze, { rows: 2, cols: 1 });
+  wb.undo(); assert.deepStrictEqual(wb.sheet(0).freeze, { rows: 0, cols: 0 }); wb.undo(); assert.strictEqual(wb.sheet(0).merges.length, 0);
+  assert.strictEqual(wb.setFreeze(0, 0, 0), null);
+});
 console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);

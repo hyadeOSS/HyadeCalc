@@ -94,6 +94,24 @@
     apply({ nf: next });
   }
 
+  // merging cells, and freezing panes
+  const mergeBtn = mk("call_merge", t("hc.fmt.merge", "Merge cells"), () => {
+    const m = G.activeMerged && G.activeMerged();
+    HC.menu(mergeBtn, [
+      { icon: "call_merge", label: t("hc.fmt.merge-center", "Merge and center"), action: () => { if (G.mergeSelection("merge")) G.applyFormat({ al: "c" }); G.focus(); } },
+      { icon: "call_merge", label: t("hc.fmt.merge-cells", "Merge cells"), action: () => { G.mergeSelection("merge"); G.focus(); } },
+      { icon: "table_rows", label: t("hc.fmt.merge-across", "Merge across"), action: () => { G.mergeSelection("across"); G.focus(); } },
+      { icon: "call_split", label: t("hc.fmt.unmerge", "Unmerge cells"), disabled: !m, action: () => { G.mergeSelection("unmerge"); G.focus(); } }]);
+  });
+  const freezeBtn = mk("ac_unit", t("hc.fmt.freeze", "Freeze panes"), () => {
+    const a = G.active(), f = G.freeze(), on = f.rows || f.cols;
+    HC.menu(freezeBtn, [
+      { icon: "ac_unit", label: t("hc.fmt.freeze-here", "Freeze panes at the selected cell"), disabled: !a.r && !a.c, action: () => { G.setFreeze(a.r, a.c); G.focus(); } },
+      { icon: "table_rows", label: t("hc.fmt.freeze-row", "Freeze first row"), check: f.rows === 1 && !f.cols, action: () => { G.setFreeze(1, 0); G.focus(); } },
+      { icon: "view_column", label: t("hc.fmt.freeze-col", "Freeze first column"), check: f.cols === 1 && !f.rows, action: () => { G.setFreeze(0, 1); G.focus(); } },
+      { icon: "lock_open", label: t("hc.fmt.unfreeze", "Unfreeze panes"), disabled: !on, action: () => { G.setFreeze(0, 0); G.focus(); } }]);
+  });
+
   // painting a format from one cell onto others
   let painter = null;
   const paintB = mk("format_paint", t("hc.fmt.painter", "Copy formatting"), () => { painter = painter === null ? (G.activeCell() ? G.activeCell().s || 0 : 0) : null; show(); });
@@ -103,7 +121,7 @@
     fontBtn, sizeBtn, mk("text_decrease", t("hc.fmt.smaller", "Smaller"), () => step(-1)), mk("text_increase", t("hc.fmt.bigger", "Bigger"), () => step(1)), sep(),
     toggles.b, toggles.i, toggles.u, toggles.st, sep(),
     colorButton("c", "format_color_text", t("hc.fmt.text-color", "Text colour"), t("hc.fmt.automatic", "Automatic"), "#e5484d"), colorButton("fl", "format_color_fill", t("hc.fmt.fill-color", "Fill colour"), t("hc.fmt.no-fill", "No fill"), "#ffb224"), bordersBtn, sep(),
-    alignB.l, alignB.c, alignB.r, vBtn, wrapB, indentDown, indentUp, sep(),
+    alignB.l, alignB.c, alignB.r, vBtn, wrapB, indentDown, indentUp, mergeBtn, freezeBtn, sep(),
     nfBtn,
     mk(HC.i18n.language === "it" ? "euro" : "attach_money", t("hc.fmt.currency", "Currency"), () => apply({ nf: currencyCode() })), mk("percent", t("hc.fmt.percent", "Percent"), () => apply({ nf: "0%" })), mk("more_horiz", t("hc.fmt.thousands", "Thousands separator"), () => apply({ nf: "#,##0.00" }), "text"),
     mk("decimal_decrease", t("hc.fmt.dec-less", "Fewer decimals"), () => decimals(-1)), mk("decimal_increase", t("hc.fmt.dec-more", "More decimals"), () => decimals(1)), sep(),

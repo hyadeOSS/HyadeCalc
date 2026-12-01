@@ -112,7 +112,18 @@
 
   const sheet = () => G.wb.sheet(G.sheetIndex);
   const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
-  const rect = () => ({ r1: Math.min(anchor.r, focus.r), c1: Math.min(anchor.c, focus.c), r2: Math.max(anchor.r, focus.r), c2: Math.max(anchor.c, focus.c) });
+  // the selected range; it always takes in whole merged blocks
+  const rect = () => {
+    let rg = { r1: Math.min(anchor.r, focus.r), c1: Math.min(anchor.c, focus.c), r2: Math.max(anchor.r, focus.r), c2: Math.max(anchor.c, focus.c) };
+    const ms = G.wb ? sheet().merges : [];
+    for (let again = ms.length > 0; again;) {
+      again = false;
+      for (const m of ms) if (m.r1 <= rg.r2 && m.r2 >= rg.r1 && m.c1 <= rg.c2 && m.c2 >= rg.c1 && (m.r1 < rg.r1 || m.r2 > rg.r2 || m.c1 < rg.c1 || m.c2 > rg.c2)) {
+        rg = { r1: Math.min(rg.r1, m.r1), c1: Math.min(rg.c1, m.c1), r2: Math.max(rg.r2, m.r2), c2: Math.max(rg.c2, m.c2) }; again = true;
+      }
+    }
+    return rg;
+  };
   const sameCell = (a, b) => a.r === b.r && a.c === b.c;
 
   // ------------------------------------------------------------------ colors (follow the theme)
@@ -142,120 +153,163 @@
   const invalidate = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); };
   G.invalidate = invalidate;
 
-  // pixel position of a cell edge on screen
-  const colX = c => HEAD_W + sheet().cols.offset(c) - scroll.scrollLeft;
-  const rowY = r => HEAD_H + sheet().rows.offset(r) - scroll.scrollTop;
+  // pixel positions: the columns and rows left of / above the freeze line stay put, the others scroll
+  const fcols = () => sheet().freeze.cols, frows = () => sheet().freeze.rows;
+  const colX = c => HEAD_W + sheet().cols.offset(c) - (c < fcols() ? 0 : scroll.scrollLeft);
+  const colRight = c => HEAD_W + sheet().cols.offset(c + 1) - (c < fcols() ? 0 : scroll.scrollLeft);
+  const rowY = r => HEAD_H + sheet().rows.offset(r) - (r < frows() ? 0 : scroll.scrollTop);
+  const rowBottom = r => HEAD_H + sheet().rows.offset(r + 1) - (r < frows() ? 0 : scroll.scrollTop);
+  const colAt = x => { const sh = sheet(), rel = x - HEAD_W; return sh.cols.indexAt(rel < sh.cols.offset(sh.freeze.cols) ? rel : rel + scroll.scrollLeft); };
+  const rowAt = y => { const sh = sheet(), rel = y - HEAD_H; return sh.rows.indexAt(rel < sh.rows.offset(sh.freeze.rows) ? rel : rel + scroll.scrollTop); };
+  // the box of a cell on screen; a merged block is one box
+  const boxOf = (r, c) => { const m = sheet().mergeAt(r, c), r1 = m ? m.r1 : r, r2 = m ? m.r2 : r, c1 = m ? m.c1 : c, c2 = m ? m.c2 : c; return { x: colX(c1), y: rowY(r1), x2: colRight(c2), y2: rowBottom(r2) }; };
 
   // ------------------------------------------------------------------ drawing
   function draw() {
     if (!G.wb) return;
     if (!colors.bg) readColors();
-    const sh = sheet();
+    const sh = sheet(), wb = G.wb;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = colors.bg; ctx.fillRect(0, 0, viewW, viewH);
-    const left = scroll.scrollLeft, top = scroll.scrollTop;
-    const c1 = sh.cols.indexAt(left), c2 = Math.min(MAX_COLS - 1, sh.cols.indexAt(left + viewW - HEAD_W));
-    const r1 = sh.rows.indexAt(top), r2 = Math.min(MAX_ROWS - 1, sh.rows.indexAt(top + viewH - HEAD_H));
-    const sel = rect(), whole = { rows: sel.c1 === 0 && sel.c2 === MAX_COLS - 1, cols: sel.r1 === 0 && sel.r2 === MAX_ROWS - 1 };
+    const left = scroll.scrollLeft, top = scroll.scrollTop, fc = sh.freeze.cols, fr = sh.freeze.rows, fW = sh.cols.offset(fc), fH = sh.rows.offset(fr);
+    const c1 = sh.cols.indexAt(left + fW), c2 = Math.min(MAX_COLS - 1, sh.cols.indexAt(left + viewW - HEAD_W));
+    const r1 = sh.rows.indexAt(top + fH), r2 = Math.min(MAX_ROWS - 1, sh.rows.indexAt(top + viewH - HEAD_H));
+    const sel = rect(), bx0 = HEAD_W + fW, by0 = HEAD_H + fH;
+    // the sheet is painted in up to four parts: the scrolling body, and the frozen columns, rows and corner
+    const regions = [{ c: [c1, c2], r: [r1, r2], clip: [bx0, by0, viewW, viewH] }];
+    if (fc) regions.push({ c: [0, fc - 1], r: [r1, r2], clip: [HEAD_W, by0, bx0, viewH] });
+    if (fr) regions.push({ c: [c1, c2], r: [0, fr - 1], clip: [bx0, HEAD_H, viewW, by0] });
+    if (fc && fr) regions.push({ c: [0, fc - 1], r: [0, fr - 1], clip: [HEAD_W, HEAD_H, bx0, by0] });
+    for (const reg of regions) paintRegion(sh, wb, reg, sel);
+    ctx.strokeStyle = colors.headText; ctx.globalAlpha = 0.55; ctx.lineWidth = 2; ctx.beginPath();
+    if (fc) { ctx.moveTo(bx0, HEAD_H); ctx.lineTo(bx0, viewH); }
+    if (fr) { ctx.moveTo(HEAD_W, by0); ctx.lineTo(viewW, by0); }
+    ctx.stroke(); ctx.globalAlpha = 1;
 
-    ctx.save(); ctx.beginPath(); ctx.rect(HEAD_W, HEAD_H, viewW - HEAD_W, viewH - HEAD_H); ctx.clip();
-    const sx1 = colX(sel.c1), sy1 = rowY(sel.r1), sx2 = colX(sel.c2 + 1), sy2 = rowY(sel.r2 + 1);
+    // headers
+    ctx.fillStyle = colors.head; ctx.fillRect(0, 0, viewW, HEAD_H); ctx.fillRect(0, 0, HEAD_W, viewH);
+    ctx.font = '11.5px Inter, "Segoe UI", system-ui, sans-serif'; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const colHeader = (ca, cb, x0, x1) => {
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, 0, x1 - x0, HEAD_H); ctx.clip();
+      for (let c = ca; c <= cb; c++) {
+        const x = colX(c), w = colRight(c) - x, on = c >= sel.c1 && c <= sel.c2;
+        ctx.fillStyle = colors.head; ctx.fillRect(x, 0, w, HEAD_H);
+        if (on) { ctx.fillStyle = colors.headSel; ctx.fillRect(x, 0, w, HEAD_H); ctx.fillStyle = colors.accent; ctx.fillRect(x, HEAD_H - 2, w, 2); }
+        ctx.fillStyle = on ? colors.text : colors.headText; ctx.fillText(M.colName(c), x + w / 2, HEAD_H / 2 + 1);
+        ctx.fillStyle = colors.line; ctx.fillRect(Math.round(x + w) - 1, 0, 1, HEAD_H);
+      }
+      ctx.restore();
+    };
+    const rowHeader = (ra, rb, y0, y1) => {
+      ctx.save(); ctx.beginPath(); ctx.rect(0, y0, HEAD_W, y1 - y0); ctx.clip();
+      for (let r = ra; r <= rb; r++) {
+        const y = rowY(r), h = rowBottom(r) - y, on = r >= sel.r1 && r <= sel.r2;
+        ctx.fillStyle = colors.head; ctx.fillRect(0, y, HEAD_W, h);
+        if (on) { ctx.fillStyle = colors.headSel; ctx.fillRect(0, y, HEAD_W, h); ctx.fillStyle = colors.accent; ctx.fillRect(HEAD_W - 2, y, 2, h); }
+        ctx.fillStyle = on ? colors.text : colors.headText; ctx.fillText(String(r + 1), HEAD_W / 2, y + h / 2 + 1);
+        ctx.fillStyle = colors.line; ctx.fillRect(0, Math.round(y + h) - 1, HEAD_W, 1);
+      }
+      ctx.restore();
+    };
+    colHeader(c1, c2, bx0, viewW); if (fc) colHeader(0, fc - 1, HEAD_W, bx0);
+    rowHeader(r1, r2, by0, viewH); if (fr) rowHeader(0, fr - 1, HEAD_H, by0);
+    ctx.fillStyle = colors.line; ctx.fillRect(HEAD_W - 1, 0, 1, viewH); ctx.fillRect(0, HEAD_H - 1, viewW, 1);
+    ctx.textAlign = "left";
+  }
+
+  // one part of the sheet: columns ca..cb by rows ra..rb, clipped to a rectangle of the screen
+  function paintRegion(sh, wb, reg, sel) {
+    const [ca, cb] = reg.c, [ra, rb] = reg.r, [cx1, cy1, cx2, cy2] = reg.clip;
+    if (cx2 <= cx1 || cy2 <= cy1 || cb < ca || rb < ra) return;
+    ctx.save(); ctx.beginPath(); ctx.rect(cx1, cy1, cx2 - cx1, cy2 - cy1); ctx.clip();
 
     // gridlines
     ctx.strokeStyle = colors.line; ctx.lineWidth = 1; ctx.beginPath();
-    for (let c = c1; c <= c2 + 1; c++) { const x = Math.round(colX(c)) - 0.5; ctx.moveTo(x, HEAD_H); ctx.lineTo(x, viewH); }
-    for (let r = r1; r <= r2 + 1; r++) { const y = Math.round(rowY(r)) - 0.5; ctx.moveTo(HEAD_W, y); ctx.lineTo(viewW, y); }
+    for (let c = ca; c <= cb; c++) { const x = Math.round(colX(c)) - 0.5; ctx.moveTo(x, cy1); ctx.lineTo(x, cy2); }
+    { const x = Math.round(colRight(cb)) - 0.5; ctx.moveTo(x, cy1); ctx.lineTo(x, cy2); }
+    for (let r = ra; r <= rb; r++) { const y = Math.round(rowY(r)) - 0.5; ctx.moveTo(cx1, y); ctx.lineTo(cx2, y); }
+    { const y = Math.round(rowBottom(rb)) - 0.5; ctx.moveTo(cx1, y); ctx.lineTo(cx2, y); }
     ctx.stroke();
 
-    // the cells in view (and one more around them, for borders): a dense walk when the view is smaller than the data, else the data
-    const list = [], wb = G.wb;
-    const vr1 = Math.max(0, r1 - 1), vr2 = Math.min(MAX_ROWS - 1, r2 + 1), vc1 = Math.max(0, c1 - 1), vc2 = Math.min(MAX_COLS - 1, c2 + 1);
-    if ((vr2 - vr1 + 1) * (vc2 - vc1 + 1) <= sh.cells.size) { for (let r = vr1; r <= vr2; r++) for (let c = vc1; c <= vc2; c++) { const cell = sh.get(r, c); if (cell) list.push(r, c, cell); } }
-    else for (const [k, cell] of sh.cells) { const r = Math.floor(k / MAX_COLS), c = k % MAX_COLS; if (r >= vr1 && r <= vr2 && c >= vc1 && c <= vc2) list.push(r, c, cell); }
+    // merged blocks in this part, and the cells (without the merged ones): a dense walk when the view is smaller than the data, else the data
+    const mv = sh.merges.filter(m => m.r2 >= ra && m.r1 <= rb && m.c2 >= ca && m.c1 <= cb);
+    const inMerge = (r, c) => { for (const m of mv) if (r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2) return true; return false; };
+    const list = [];
+    const vr1 = Math.max(0, ra - 1), vr2 = Math.min(MAX_ROWS - 1, rb + 1), vc1 = Math.max(0, ca - 1), vc2 = Math.min(MAX_COLS - 1, cb + 1);
+    const take = (r, c, cell) => { if (!mv.length || !inMerge(r, c)) list.push(r, c, cell); };
+    if ((vr2 - vr1 + 1) * (vc2 - vc1 + 1) <= sh.cells.size) { for (let r = vr1; r <= vr2; r++) for (let c = vc1; c <= vc2; c++) { const cell = sh.get(r, c); if (cell) take(r, c, cell); } }
+    else for (const [k, cell] of sh.cells) { const r = Math.floor(k / MAX_COLS), c = k % MAX_COLS; if (r >= vr1 && r <= vr2 && c >= vc1 && c <= vc2) take(r, c, cell); }
 
     // fills: whole columns and rows first, then each cell's own (a cell with another style covers them)
     const band = (x, y, w, h, color) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
-    for (let c = c1; c <= c2; c++) { const id = sh.colStyles.get(c); if (id) { const fl = wb.style(id).fl; if (fl) band(colX(c), HEAD_H, colX(c + 1) - colX(c), viewH, fl); } }
-    for (let r = r1; r <= r2; r++) { const id = sh.rowStyles.get(r); if (id) { const fl = wb.style(id).fl; if (fl) band(HEAD_W, rowY(r), viewW, rowY(r + 1) - rowY(r), fl); } }
+    for (let c = ca; c <= cb; c++) { const id = sh.colStyles.get(c); if (id) { const fl = wb.style(id).fl; if (fl) band(colX(c), HEAD_H, colRight(c) - colX(c), viewH, fl); } }
+    for (let r = ra; r <= rb; r++) { const id = sh.rowStyles.get(r); if (id) { const fl = wb.style(id).fl; if (fl) band(HEAD_W, rowY(r), viewW, rowBottom(r) - rowY(r), fl); } }
     for (let i = 0; i < list.length; i += 3) {
       const r = list[i], c = list[i + 1], cell = list[i + 2];
-      if (r < r1 || r > r2 || c < c1 || c > c2 || !cell.s) continue;
+      if (r < ra || r > rb || c < ca || c > cb || !cell.s) continue;
       const fl = wb.style(cell.s).fl, under = sh.defaultStyle(r, c) && wb.style(sh.defaultStyle(r, c)).fl;
-      if (fl || under) band(colX(c), rowY(r), colX(c + 1) - colX(c), rowY(r + 1) - rowY(r), fl || colors.bg);
+      if (fl || under) band(colX(c), rowY(r), colRight(c) - colX(c), rowBottom(r) - rowY(r), fl || colors.bg);
+    }
+    for (const m of mv) {                                            // a merged block hides the gridlines inside it
+      const b = boxOf(m.r1, m.c1), top = sh.get(m.r1, m.c1), fl = fillOf(sh, m.r1, m.c1, top);
+      band(b.x, b.y, b.x2 - b.x, b.y2 - b.y, colors.bg); if (fl) band(b.x, b.y, b.x2 - b.x, b.y2 - b.y, fl);
     }
     // the selection, with the active cell left as it is
+    const sx1 = colX(sel.c1), sy1 = rowY(sel.r1), sx2 = colRight(sel.c2), sy2 = rowBottom(sel.r2);
     ctx.fillStyle = colors.accentSoft; ctx.fillRect(sx1, sy1, sx2 - sx1, sy2 - sy1);
-    { const ax = colX(anchor.c), ay = rowY(anchor.r), aw = colX(anchor.c + 1) - ax, ah = rowY(anchor.r + 1) - ay, ac = sh.get(anchor.r, anchor.c);
-      ctx.fillStyle = colors.bg; ctx.fillRect(ax, ay, aw, ah); const fl = fillOf(sh, anchor.r, anchor.c, ac); if (fl) { ctx.fillStyle = fl; ctx.fillRect(ax, ay, aw, ah); } }
+    const ab = boxOf(anchor.r, anchor.c);
+    { ctx.fillStyle = colors.bg; ctx.fillRect(ab.x, ab.y, ab.x2 - ab.x, ab.y2 - ab.y); const fl = fillOf(sh, anchor.r, anchor.c, sh.get(anchor.r, anchor.c)); if (fl) { ctx.fillStyle = fl; ctx.fillRect(ab.x, ab.y, ab.x2 - ab.x, ab.y2 - ab.y); } }
 
     // borders
+    const sides = (bd, x, y, x2, y2) => {
+      for (const side of ["t", "r", "b", "l"]) {
+        const b = bd[side]; if (!b) continue;
+        const kind = b[0], w = kind === 2 ? 2 : kind === 3 ? 3 : 1, o = 0.5 * (w % 2);
+        ctx.strokeStyle = b[1] || colors.text; ctx.lineWidth = w; ctx.setLineDash(kind === 4 ? [5, 3] : kind === 5 ? [1.5, 2.5] : []);
+        ctx.beginPath();
+        if (side === "t") { ctx.moveTo(x, Math.round(y) + o); ctx.lineTo(x2, Math.round(y) + o); }
+        else if (side === "b") { ctx.moveTo(x, Math.round(y2) - o); ctx.lineTo(x2, Math.round(y2) - o); }
+        else if (side === "l") { ctx.moveTo(Math.round(x) + o, y); ctx.lineTo(Math.round(x) + o, y2); }
+        else { ctx.moveTo(Math.round(x2) - o, y); ctx.lineTo(Math.round(x2) - o, y2); }
+        ctx.stroke();
+      }
+    };
     for (let i = 0; i < list.length; i += 3) {
       const cell = list[i + 2]; if (!cell.s) continue;
       const bd = wb.style(cell.s).bd; if (!bd) continue;
-      const r = list[i], c = list[i + 1], x = colX(c), y = rowY(r), x2 = colX(c + 1), y2 = rowY(r + 1);
-      for (const side of ["t", "r", "b", "l"]) {
-        const b = bd[side]; if (!b) continue;
-        const kind = b[0], w = kind === 2 ? 2 : kind === 3 ? 3 : 1;
-        ctx.strokeStyle = b[1] || colors.text; ctx.lineWidth = w; ctx.setLineDash(kind === 4 ? [5, 3] : kind === 5 ? [1.5, 2.5] : []);
-        ctx.beginPath();
-        if (side === "t") { ctx.moveTo(x, Math.round(y) + 0.5 * (w % 2)); ctx.lineTo(x2, Math.round(y) + 0.5 * (w % 2)); }
-        else if (side === "b") { ctx.moveTo(x, Math.round(y2) - 0.5 * (w % 2)); ctx.lineTo(x2, Math.round(y2) - 0.5 * (w % 2)); }
-        else if (side === "l") { ctx.moveTo(Math.round(x) + 0.5 * (w % 2), y); ctx.lineTo(Math.round(x) + 0.5 * (w % 2), y2); }
-        else { ctx.moveTo(Math.round(x2) - 0.5 * (w % 2), y); ctx.lineTo(Math.round(x2) - 0.5 * (w % 2), y2); }
-        ctx.stroke();
-      }
+      const r = list[i], c = list[i + 1];
+      sides(bd, colX(c), rowY(r), colRight(c), rowBottom(r));
     }
+    for (const m of mv) { const top = sh.get(m.r1, m.c1); if (top && top.s && wb.style(top.s).bd) { const b = boxOf(m.r1, m.c1); sides(wb.style(top.s).bd, b.x, b.y, b.x2, b.y2); } }
     ctx.setLineDash([]);
 
     // text
     ctx.textBaseline = "middle";
-    for (let i = 0; i < list.length; i += 3) { const r = list[i], c = list[i + 1]; if (r >= r1 && r <= r2 && c >= c1 && c <= c2) drawCell(sh, r, c, list[i + 2], c2); }
+    for (let i = 0; i < list.length; i += 3) { const r = list[i], c = list[i + 1]; if (r >= ra && r <= rb && c >= ca && c <= cb) drawCell(sh, r, c, list[i + 2], cb, null); }
+    for (const m of mv) { const top = sh.get(m.r1, m.c1); if (top) drawCell(sh, m.r1, m.c1, top, cb, boxOf(m.r1, m.c1)); }
 
     // the references of the formula being edited, each in its own colour
     if (G.editing && G.editRefs.length) {
       ctx.lineWidth = 2;
       G.editRefs.forEach((ref, i) => {
         if (ref.sheet != null && ref.sheet.toLowerCase() !== sh.name.toLowerCase()) return;
-        const x1 = colX(ref.c1), y1 = rowY(ref.r1), x2 = colX(ref.c2 + 1), y2 = rowY(ref.r2 + 1), color = REF_COLORS[i % REF_COLORS.length];
+        const x1 = colX(ref.c1), y1 = rowY(ref.r1), x2 = colRight(ref.c2), y2 = rowBottom(ref.r2), color = REF_COLORS[i % REF_COLORS.length];
         ctx.fillStyle = color + "22"; ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
         ctx.strokeStyle = color; ctx.strokeRect(x1 + 1, y1 + 1, x2 - x1 - 2, y2 - y1 - 2);
       });
     }
 
     // selection border and active cell
-    const bx = Math.max(sx1, HEAD_W - 2), by = Math.max(sy1, HEAD_H - 2);
     ctx.strokeStyle = colors.accent; ctx.lineWidth = 1.5;
     ctx.strokeRect(sx1 + 0.5, sy1 + 0.5, sx2 - sx1 - 1, sy2 - sy1 - 1);
     ctx.lineWidth = 2.2;
-    { const ax = colX(anchor.c), ay = rowY(anchor.r); ctx.strokeRect(ax + 1, ay + 1, colX(anchor.c + 1) - ax - 2, rowY(anchor.r + 1) - ay - 2); }
+    ctx.strokeRect(ab.x + 1, ab.y + 1, ab.x2 - ab.x - 2, ab.y2 - ab.y - 2);
     ctx.restore();
-
-    // headers
-    ctx.fillStyle = colors.head; ctx.fillRect(0, 0, viewW, HEAD_H); ctx.fillRect(0, 0, HEAD_W, viewH);
-    ctx.font = '11.5px Inter, "Segoe UI", system-ui, sans-serif'; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.save(); ctx.beginPath(); ctx.rect(HEAD_W, 0, viewW - HEAD_W, HEAD_H); ctx.clip();
-    for (let c = c1; c <= c2; c++) {
-      const x = colX(c), w = colX(c + 1) - x, on = c >= sel.c1 && c <= sel.c2;
-      if (on) { ctx.fillStyle = colors.headSel; ctx.fillRect(x, 0, w, HEAD_H); ctx.fillStyle = colors.accent; ctx.fillRect(x, HEAD_H - 2, w, 2); }
-      ctx.fillStyle = on ? colors.text : colors.headText; ctx.fillText(M.colName(c), x + w / 2, HEAD_H / 2 + 1);
-      ctx.fillStyle = colors.line; ctx.fillRect(Math.round(x + w) - 1, 0, 1, HEAD_H);
-    }
-    ctx.restore(); ctx.save(); ctx.beginPath(); ctx.rect(0, HEAD_H, HEAD_W, viewH - HEAD_H); ctx.clip();
-    for (let r = r1; r <= r2; r++) {
-      const y = rowY(r), h = rowY(r + 1) - y, on = r >= sel.r1 && r <= sel.r2;
-      if (on) { ctx.fillStyle = colors.headSel; ctx.fillRect(0, y, HEAD_W, h); ctx.fillStyle = colors.accent; ctx.fillRect(HEAD_W - 2, y, 2, h); }
-      ctx.fillStyle = on ? colors.text : colors.headText; ctx.fillText(String(r + 1), HEAD_W / 2, y + h / 2 + 1);
-      ctx.fillStyle = colors.line; ctx.fillRect(0, Math.round(y + h) - 1, HEAD_W, 1);
-    }
-    ctx.restore();
-    ctx.fillStyle = colors.line; ctx.fillRect(HEAD_W - 1, 0, 1, viewH); ctx.fillRect(0, HEAD_H - 1, viewW, 1);
-    ctx.textAlign = "left";
-    void bx; void by; void whole;
   }
 
-  function drawCell(sh, r, c, cell, lastCol) {
+  function drawCell(sh, r, c, cell, lastCol, box) {
     if (cell.v === undefined && cell.f == null) return;
-    const st = G.wb.style(cell.s), x = colX(c), y = rowY(r), w = colX(c + 1) - x, h = rowY(r + 1) - y;
+    const st = G.wb.style(cell.s), x = box ? box.x : colX(c), y = box ? box.y : rowY(r), w = (box ? box.x2 : colRight(c)) - x, h = (box ? box.y2 : rowBottom(r)) - y;
     const shown = shownText(cell, st);
     let text = shown.text;
     if (text === "") return;
@@ -268,7 +322,7 @@
     ctx.save();
     ctx.beginPath();
     let clipW = w;
-    if (!isNum && !isBool && !isErr && !st.w && align === "left") {  // text spills into empty neighbours on the right
+    if (!box && !isNum && !isBool && !isErr && !st.w && align === "left") {  // text spills into empty neighbours on the right
       let cc = c + 1;
       while (cc <= lastCol + 1 && clipW < 2000 && !sh.get(r, cc)) { clipW += sh.cols.size(cc); cc++; }
     }
@@ -292,6 +346,8 @@
   // ------------------------------------------------------------------ selection
   function setSelection(a, f, keep) {
     anchor = { r: clamp(a.r, 0, MAX_ROWS - 1), c: clamp(a.c, 0, MAX_COLS - 1) };
+    const am = sheet().mergeAt(anchor.r, anchor.c);
+    if (am) anchor = { r: am.r1, c: am.c1 };                          // the active cell of a merged block is its top-left
     focus = f ? { r: clamp(f.r, 0, MAX_ROWS - 1), c: clamp(f.c, 0, MAX_COLS - 1) } : { ...anchor };
     G.sel = rect();
     if (!keep) reveal(focus.r, focus.c);
@@ -300,16 +356,20 @@
   G.select = (r1, c1, r2, c2) => setSelection({ r: r1, c: c1 }, { r: r2, c: c2 });
   G.active = () => ({ ...anchor });
   G.range = rect;
-  // scroll so that cell (r, c) is fully visible
+  // scroll so that cell (r, c) is fully visible (frozen cells always are)
   function reveal(r, c) {
-    const sh = sheet(), x0 = sh.cols.offset(c), x1 = sh.cols.offset(c + 1), y0 = sh.rows.offset(r), y1 = sh.rows.offset(r + 1);
+    const sh = sheet(), m = sh.mergeAt(r, c);
+    if (m) { r = m.r1; c = m.c1; }
+    const fc = sh.freeze.cols, fr = sh.freeze.rows, fW = sh.cols.offset(fc), fH = sh.rows.offset(fr);
+    const x0 = sh.cols.offset(c), x1 = sh.cols.offset(c + 1), y0 = sh.rows.offset(r), y1 = sh.rows.offset(r + 1);
     const w = viewW - HEAD_W, h = viewH - HEAD_H;
-    if (c < MAX_COLS && x0 < scroll.scrollLeft) scroll.scrollLeft = x0; else if (x1 > scroll.scrollLeft + w) scroll.scrollLeft = Math.min(x1 - w, x0);
-    if (y0 < scroll.scrollTop) scroll.scrollTop = y0; else if (y1 > scroll.scrollTop + h) scroll.scrollTop = Math.min(y1 - h, y0);
+    if (c >= fc) { if (x0 - fW < scroll.scrollLeft) scroll.scrollLeft = x0 - fW; else if (x1 > scroll.scrollLeft + w) scroll.scrollLeft = Math.min(x1 - w, x0 - fW); }
+    if (r >= fr) { if (y0 - fH < scroll.scrollTop) scroll.scrollTop = y0 - fH; else if (y1 > scroll.scrollTop + h) scroll.scrollTop = Math.min(y1 - h, y0 - fH); }
   }
   function move(dr, dc, extend) {
-    const from = extend ? focus : anchor;
-    const r = clamp(from.r + dr, 0, MAX_ROWS - 1), c = clamp(from.c + dc, 0, MAX_COLS - 1);
+    const from = extend ? focus : anchor, m = sheet().mergeAt(from.r, from.c);   // from a merged block, step over all of it
+    const baseR = m ? (dr > 0 ? m.r2 : m.r1) : from.r, baseC = m ? (dc > 0 ? m.c2 : m.c1) : from.c;
+    const r = clamp(baseR + dr, 0, MAX_ROWS - 1), c = clamp(baseC + dc, 0, MAX_COLS - 1);
     if (extend) setSelection(anchor, { r, c }); else setSelection({ r, c });
   }
   // Ctrl+Arrow: to the edge of the block of data, as in Excel
@@ -340,18 +400,18 @@
     const sh = sheet();
     if (p.x < HEAD_W && p.y < HEAD_H) return { kind: "corner" };
     if (p.y < HEAD_H) {
-      const c = sh.cols.indexAt(scroll.scrollLeft + p.x - HEAD_W), edge = colX(c + 1);
+      const c = colAt(p.x), edge = colRight(c);
       if (Math.abs(p.x - edge) <= HANDLE) return { kind: "col-edge", c };
       if (Math.abs(p.x - colX(c)) <= HANDLE && c > 0) return { kind: "col-edge", c: c - 1 };
       return { kind: "col", c };
     }
     if (p.x < HEAD_W) {
-      const r = sh.rows.indexAt(scroll.scrollTop + p.y - HEAD_H), edge = rowY(r + 1);
+      const r = rowAt(p.y), edge = rowBottom(r);
       if (Math.abs(p.y - edge) <= HANDLE) return { kind: "row-edge", r };
       if (Math.abs(p.y - rowY(r)) <= HANDLE && r > 0) return { kind: "row-edge", r: r - 1 };
       return { kind: "row", r };
     }
-    return { kind: "cell", r: sh.rows.indexAt(scroll.scrollTop + p.y - HEAD_H), c: sh.cols.indexAt(scroll.scrollLeft + p.x - HEAD_W) };
+    return { kind: "cell", r: rowAt(p.y), c: colAt(p.x) };
   }
 
   let drag = null;
@@ -390,7 +450,7 @@
     // dragging a selection: scroll when the pointer leaves the grid
     const dx = p.x < HEAD_W ? p.x - HEAD_W : p.x > viewW ? p.x - viewW : 0, dy = p.y < HEAD_H ? p.y - HEAD_H : p.y > viewH ? p.y - viewH : 0;
     if (dx || dy) { scroll.scrollLeft += dx / 2; scroll.scrollTop += dy / 2; }
-    const c = sh.cols.indexAt(scroll.scrollLeft + clamp(p.x, HEAD_W, viewW - 1) - HEAD_W), r = sh.rows.indexAt(scroll.scrollTop + clamp(p.y, HEAD_H, viewH - 1) - HEAD_H);
+    const c = colAt(clamp(p.x, HEAD_W, viewW - 1)), r = rowAt(clamp(p.y, HEAD_H, viewH - 1));
     if (drag.kind === "point") { const a = drag.from; G.pointInsert(M.formatRange({ r1: Math.min(a.r, r), c1: Math.min(a.c, c), r2: Math.max(a.r, r), c2: Math.max(a.c, c) }), true); return; }
     if (drag.kind === "cells") setSelection(anchor, { r, c }, true);
     else if (drag.kind === "cols") setSelection({ r: 0, c: drag.from }, { r: MAX_ROWS - 1, c }, true);
@@ -425,7 +485,7 @@
   // mode "typing": started by typing, arrows commit; mode "edit": F2 / double click, arrows move the caret.
   function placeEditor() {
     const sh = sheet(), { r, c } = G.editing;
-    const x = colX(c), y = rowY(r), w = colX(c + 1) - x, h = rowY(r + 1) - y;
+    const bo = boxOf(r, c), x = bo.x, y = bo.y, w = bo.x2 - bo.x, h = bo.y2 - bo.y;
     const box = scroll.getBoundingClientRect(), wbox = wrap.getBoundingClientRect();
     ctx.font = editor.style.font || FONT;
     const need = ctx.measureText(editor.value || "").width + PAD * 2 + 14;
@@ -608,6 +668,7 @@
   G.redo = () => { const g = G.wb.redo(); if (g) afterHistory(g); return !!g; };
   function afterHistory(group) {
     if (group.sizes && group.sizes.length) layout();
+    if ((group.merges && group.merges.length) || (group.freezes && group.freezes.length)) setSelection({ ...anchor }, null, true);
     const first = group.cells && group.cells[0];
     if (first && first.sheet === G.sheetIndex) setSelection({ r: first.r, c: first.c });
     G.onChange(); invalidate(); G.onSelection(G.sel, anchor);
@@ -623,6 +684,21 @@
     G.onChange(); invalidate(); G.onSelection(G.sel, anchor);
     return true;
   };
+  G.mergeSelection = mode => {
+    const g = G.wb.mergeCells(G.sheetIndex, rect(), mode);
+    if (!g) return false;
+    G.onChange(); setSelection({ ...anchor }, null, true); return true;
+  };
+  // freeze the rows above and the columns left of a cell: setFreeze(rows, cols)
+  G.setFreeze = (rows, cols) => {
+    const sh = sheet();
+    if (sh.cols.offset(cols) > (viewW - HEAD_W) * 0.7 || sh.rows.offset(rows) > (viewH - HEAD_H) * 0.7) { HC.toast("warn", HC.t("hc.freeze.too-big", "Too much of the window would be frozen.")); return false; }
+    const g = G.wb.setFreeze(G.sheetIndex, rows, cols);
+    if (g) { if (cols) scroll.scrollLeft = Math.max(0, scroll.scrollLeft); G.onChange(); invalidate(); }
+    return true;
+  };
+  G.freeze = () => ({ ...sheet().freeze });
+  G.activeMerged = () => !!sheet().mergeAt(anchor.r, anchor.c);
   G.applyBorders = (mode, border) => {
     const g = G.wb.borders(G.sheetIndex, rect(), mode, border);
     if (g && g.tooBig) { HC.toast("warn", HC.t("hc.format.too-big", "That's a lot of cells. Select whole columns or rows to format them all.")); return false; }
