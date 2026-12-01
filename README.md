@@ -1,2 +1,35 @@
-# HyadeCalc
-The repo for the code of HyadeCalc. this is made by davidjone16
+## HyadeCalc
+
+HyadeCalc is the spreadsheet for hyadeOS: formulas, charts and `.xlsx` / `.csv` files, drawn in hyadeOS's own glass style and working fully offline.
+
+It is built step by step, one screen at a time.
+
+| Step | What | State |
+| --- | --- | --- |
+| 1 | Splash, welcome screen, workbooks in `~/HyadeCalc` (new, open, rename, trash), EN + IT | done |
+| 2 | The grid: canvas, selection, editing, undo/redo, saving | next |
+| 3 | Formula engine | |
+| 4 | Formatting, number formats, several sheets | |
+| 5 | `.xlsx` and `.csv`, printing and PDF | |
+| 6 | Sort, filter, validation, conditional formatting, tables, pivots | |
+| 7 | Charts and sparklines | |
+
+### Requirements
+
+A hyadeOS that serves the Store's trusted apps on the system's origin (HyadeCalc keeps its workbooks through `/api/system/files*`). On an older hyadeOS, HyadeCalc says so instead of opening.
+
+### Layout
+
+- `index.html`, `hyadecalc.css`: the screens and the visual language (dark and light).
+- `ide/window.js`: the window on the desktop (splash without a frame, welcome, then the big sheet window).
+- `ide/core.js`: DOM helper, storage, server calls, toasts, menus, dialogs, translations.
+- `ide/strings.js`: HyadeCalc's own translations (English is the text in the code).
+- `ide/files.js`, `ide/home.js`, `ide/app.js`: workbooks on disk, the welcome screen, the start.
+- `dev/server.js`: a stand-in for hyadeOS for development: `node dev/server.js [port] [hyadeOS folder]`.
+- `test/*.e2e.js`: browser checks against the stand-in (`node test/step1.e2e.js`).
+
+### Workbook file
+
+`<name>.hyadecalc.json`: `{ "format": "hyadecalc", "version": 1, "sheets": [{ "name": "Sheet1", "cells": {} }] }`.
+
+Apache 2.0.

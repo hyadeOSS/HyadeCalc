@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HyadeCalc</title>
+  <!-- First, so the window drops its frame for the splash before anything else loads. -->
+  <script src="ide/window.js"></script>
+  <script src="/desktop/assets/i18n-data.js"></script>
+  <script src="/desktop/assets/i18n.js"></script>
+  <script src="/desktop/assets/accent.js"></script>
+  <script src="/desktop/assets/mw-theme.js"></script>
+  <link rel="stylesheet" href="/desktop/assets/fonts/fonts.css">
+  <link rel="stylesheet" href="hyadecalc.css">
+</head>
+<body>
+  <!-- Splash: a launch picture, alone in the middle of the screen (ide/window.js drops the frame). -->
+  <section id="splash" class="screen shown" aria-busy="true">
+    <div class="splash-card">
+      <svg class="splash-art" viewBox="0 0 600 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <!-- Hand-made: cut-paper shapes with wobbly edges, pencil hatching, a grid and bars.
+             The wobble "boils" a little, like a hand-drawn animation. -->
+        <defs>
+          <linearGradient id="sa-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22b07d"/><stop offset="1" stop-color="#128f8a"/></linearGradient>
+          <linearGradient id="sa-2" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#4c8dff"/><stop offset="1" stop-color="#7a4cff"/></linearGradient>
+          <linearGradient id="sa-3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffcf4c"/><stop offset="1" stop-color="#ff8a4c"/></linearGradient>
+          <radialGradient id="sa-vignette" cx=".3" cy=".4" r=".9"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".45"/></radialGradient>
+          <filter id="sa-rough" x="-5%" y="-5%" width="110%" height="110%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="1">
+              <animate attributeName="seed" values="1;2;3;4" dur="0.9s" calcMode="discrete" repeatCount="indefinite"/>
+            </feTurbulence>
+            <feDisplacementMap in="SourceGraphic" scale="5"/>
+          </filter>
+          <filter id="sa-grain"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.1 0"/></filter>
+        </defs>
+        <rect width="600" height="360" fill="#0f1714"/>
+        <g filter="url(#sa-rough)">
+          <!-- paper cut-outs -->
+          <path d="M330,-20 C420,12 470,-12 560,18 C640,48 640,150 600,200 C560,242 500,204 450,172 C392,136 332,122 320,62 C314,22 300,-30 330,-20Z" fill="url(#sa-1)" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
+          <path d="M470,250 C522,208 600,198 640,250 L640,380 L418,380 C408,330 430,282 470,250Z" fill="url(#sa-2)" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
+          <path d="M288,380 C298,322 350,282 402,300 C442,318 452,360 440,380Z" fill="url(#sa-3)" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
+          <!-- pencil hatching -->
+          <path d="M372,52 L410,8 M386,62 L428,14 M400,72 L446,20 M414,84 L462,28 M430,98 L478,40 M520,300 L560,256 M534,312 L580,262 M548,326 L600,268 M340,346 L370,312 M356,352 L388,316" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="2" stroke-linecap="round"/>
+          <!-- a little grid of cells -->
+          <path d="M470,70 L560,70 M470,100 L560,100 M470,130 L560,130 M470,160 L560,160 M470,70 L470,160 M500,70 L500,160 M530,70 L530,160 M560,70 L560,160" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M474,102 L496,102 L496,128 L474,128Z" fill="#fff" fill-opacity=".28" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+          <!-- bars of a chart -->
+          <path d="M366,252 L366,236 M382,252 L382,214 M398,252 L398,226 M414,252 L414,198" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="9" stroke-linecap="round"/>
+          <!-- sigma and fx doodles -->
+          <path d="M540,262 L520,262 L532,276 L520,290 L540,290" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M586,300 C578,300 578,308 578,316 M570,308 L588,308" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="2.6" stroke-linecap="round"/>
+          <!-- squiggle, sparkle, little marks -->
+          <path d="M190,58 q10,-12 20,0 t20,0 t20,0 t20,0" fill="none" stroke="#ffcf6b" stroke-opacity=".75" stroke-width="2.6" stroke-linecap="round"/>
+          <path d="M300,76 L303,87 L314,90 L303,93 L300,104 L297,93 L286,90 L297,87Z" fill="#fff" fill-opacity=".75"/>
+          <circle cx="566" cy="40" r="7" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="2"/>
+          <circle cx="262" cy="196" r="4" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.8"/>
+          <path d="M326,172 C352,206 392,214 432,206" fill="none" stroke="#fff" stroke-opacity=".4" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 7"/>
+          <!-- a marker underline under the name -->
+          <path d="M38,180 C82,173 142,185 232,174" fill="none" stroke="#22b07d" stroke-opacity=".9" stroke-width="3.5" stroke-linecap="round"/>
+        </g>
+        <rect width="600" height="360" fill="url(#sa-vignette)"/>
+        <rect width="600" height="360" filter="url(#sa-grain)"/>
+      </svg>
+      <div class="splash-content">
+        <img class="splash-icon" src="icon.png" alt="">
+        <div class="splash-name">HyadeCalc</div>
+        <div class="splash-foot">
+          <div class="splash-sub" id="splash-status" data-i18n="hc.splash.loading">Getting things ready…</div>
+          <div class="splash-bar"><i></i></div>
+          <div class="splash-legal">Build 0.1 · © hyadeOS · Apache 2.0</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Needs a newer hyadeOS -->
+  <section id="unsupported" class="screen">
+    <div class="notice">
+      <span class="ms">update</span>
+      <h2 data-i18n="hc.unsupported.title">This HyadeCalc needs a newer hyadeOS</h2>
+      <p id="unsupported-text" data-i18n="hc.unsupported.text">HyadeCalc saves your workbooks through hyadeOS itself. Update hyadeOS from Settings › System update, then open HyadeCalc again.</p>
+    </div>
+  </section>
+
+  <!-- Welcome / home -->
+  <section id="home" class="screen">
+    <nav class="home-rail">
+      <div class="home-brand">
+        <img class="brand-mark" src="icon.png" alt="">
+        <div><b>HyadeCalc</b></div>
+      </div>
+      <button class="rail-item on" data-home-tab="documents"><span class="ms">table_chart</span><span data-i18n="hc.home.documents">Workbooks</span></button>
+      <button class="rail-item" data-home-tab="learn"><span class="ms">school</span><span data-i18n="hc.home.learn">Guide</span></button>
+    </nav>
+    <main class="home-main" id="home-main"></main>
+  </section>
+
+  <!-- The workbook (the grid arrives in the next step) -->
+  <section id="sheet" class="screen">
+    <header class="sheet-bar">
+      <button class="btn" id="sheet-back"><span class="ms">arrow_back</span><span data-i18n="hc.sheet.back">All workbooks</span></button>
+      <b id="sheet-name"></b>
+    </header>
+    <div class="notice">
+      <span class="ms">grid_on</span>
+      <h2 data-i18n="hc.sheet.soon-title">The grid arrives in the next step</h2>
+      <p data-i18n="hc.sheet.soon-text">For now HyadeCalc creates, lists and opens your workbooks. The grid with its cells is step 2.</p>
+    </div>
+  </section>
+
+  <div class="toast-host" id="toasts"></div>
+
+  <script src="ide/core.js"></script>
+  <script src="ide/strings.js"></script>
+  <script src="ide/files.js"></script>
+  <script src="ide/home.js"></script>
+  <script src="ide/app.js"></script>
+</body>
+</html>
