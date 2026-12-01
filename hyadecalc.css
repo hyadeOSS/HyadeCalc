@@ -156,8 +156,34 @@ input, textarea, select { border: 0; }
 
 /* ------------------------------------------------------------------ workbook screen */
 #sheet { flex-direction: column; background: var(--wash); }
-.sheet-bar { display: flex; align-items: center; gap: 12px; padding: 10px 14px; box-shadow: 0 1px 0 var(--line); }
-.sheet-bar b { font-weight: 600; }
+.sheet-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; box-shadow: 0 1px 0 var(--line); }
+.sheet-bar b { font-weight: 600; margin-left: 4px; }
+.spacer { flex: 1; }
+.icon-btn[disabled] { opacity: 0.35; pointer-events: none; }
+.save-state { font-size: 11.5px; color: var(--text-3); min-width: 110px; text-align: right; }
+.save-state.ok { color: var(--ok); } .save-state.error { color: var(--err); }
+.fx-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; box-shadow: 0 1px 0 var(--line); }
+.name-box { width: 96px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--field); box-shadow: inset 0 0 0 1px var(--line); text-align: center; font-weight: 500; user-select: text; }
+.fx-input { flex: 1; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--field); box-shadow: inset 0 0 0 1px var(--line); font-family: var(--mono); font-size: 12.5px; user-select: text; }
+.name-box:focus, .fx-input:focus { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft); }
+.name-box.invalid { box-shadow: inset 0 0 0 1px var(--err), 0 0 0 3px color-mix(in srgb, var(--err) 18%, transparent); }
+.fx-label { font: italic 600 13px Georgia, serif; color: var(--accent); }
+
+/* the grid is solid, like a sheet of paper, so numbers stay easy to read */
+.grid-wrap { --g-bg: #1a211f; --g-line: rgba(255, 255, 255, 0.09); --g-head: #222b28; --g-head-text: #8a9a94; --g-head-sel: rgba(34, 176, 125, 0.22); --g-text: #e6ece9; --g-num: #e6ece9; --g-accent: var(--accent); --g-accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  position: relative; flex: 1; min-height: 0; background: var(--g-bg); }
+:root[data-theme="light"] .grid-wrap { --g-bg: #ffffff; --g-line: rgba(0, 0, 0, 0.11); --g-head: #f1f4f3; --g-head-text: #6b7a75; --g-head-sel: rgba(34, 176, 125, 0.2); --g-text: #18211e; --g-num: #18211e; }
+.grid-scroll { position: absolute; inset: 0; overflow: auto; }
+.grid-scroll:focus-visible { box-shadow: none !important; }
+#grid-spacer { width: 1px; height: 1px; }
+#grid-canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
+.cell-editor { position: absolute; z-index: 5; margin: 0; padding: 0 5px; border-radius: 0; background: var(--g-bg); color: var(--g-text); font: 12.5px Inter, "Segoe UI", system-ui, sans-serif; box-shadow: 0 0 0 2px var(--accent), 0 6px 22px -6px rgba(0, 0, 0, 0.5); user-select: text; }
+.tabs-bar { display: flex; align-items: center; gap: 6px; padding: 5px 10px; box-shadow: 0 -1px 0 var(--line); min-height: 38px; }
+.sheet-tabs { display: flex; gap: 2px; overflow-x: auto; }
+.sheet-tab { height: 28px; padding: 0 14px; border-radius: 8px; color: var(--text-2); white-space: nowrap; transition: background 0.15s, color 0.15s; }
+.sheet-tab:hover { background: var(--hover); color: var(--text); }
+.sheet-tab.on { background: var(--accent-soft); color: var(--text); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+.stats { color: var(--text-2); font-size: 11.5px; white-space: pre; }
 
 /* ------------------------------------------------------------------ dialogs, menus, toasts */
 .scrim { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(var(--shade), 0.4); backdrop-filter: blur(3px); animation: fade 0.18s ease both; }

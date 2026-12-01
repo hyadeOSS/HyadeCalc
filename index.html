@@ -96,25 +96,45 @@
     <main class="home-main" id="home-main"></main>
   </section>
 
-  <!-- The workbook (the grid arrives in the next step) -->
+  <!-- The workbook -->
   <section id="sheet" class="screen">
     <header class="sheet-bar">
       <button class="btn" id="sheet-back"><span class="ms">arrow_back</span><span data-i18n="hc.sheet.back">All workbooks</span></button>
       <b id="sheet-name"></b>
+      <span class="spacer"></span>
+      <button class="icon-btn" id="btn-undo" data-i18n-title="hc.sheet.undo" title="Undo (Ctrl+Z)" disabled><span class="ms">undo</span></button>
+      <button class="icon-btn" id="btn-redo" data-i18n-title="hc.sheet.redo" title="Redo (Ctrl+Y)" disabled><span class="ms">redo</span></button>
+      <span class="save-state" id="save-state" role="status"></span>
     </header>
-    <div class="notice">
-      <span class="ms">grid_on</span>
-      <h2 data-i18n="hc.sheet.soon-title">The grid arrives in the next step</h2>
-      <p data-i18n="hc.sheet.soon-text">For now HyadeCalc creates, lists and opens your workbooks. The grid with its cells is step 2.</p>
+    <div class="fx-bar">
+      <input class="name-box" id="name-box" spellcheck="false" autocomplete="off" aria-label="Name box" data-i18n-title="hc.sheet.name-box" title="Name box">
+      <span class="fx-label">fx</span>
+      <input class="fx-input" id="fx-input" spellcheck="false" autocomplete="off" aria-label="Formula bar" data-i18n-title="hc.sheet.formula-bar" title="Formula bar">
     </div>
+    <div class="grid-wrap" id="grid-wrap">
+      <div class="grid-scroll" id="grid-scroll" tabindex="0" role="grid" aria-label="Sheet">
+        <div id="grid-spacer"></div>
+      </div>
+      <canvas id="grid-canvas"></canvas>
+      <input class="cell-editor hidden" id="cell-editor" spellcheck="false" autocomplete="off" aria-label="Cell editor">
+    </div>
+    <footer class="tabs-bar">
+      <div class="sheet-tabs" id="sheet-tabs" role="tablist"></div>
+      <button class="icon-btn" id="btn-add-sheet" data-i18n-title="hc.sheet.add" title="New sheet"><span class="ms">add</span></button>
+      <span class="spacer"></span>
+      <span class="stats" id="stats"></span>
+    </footer>
   </section>
 
   <div class="toast-host" id="toasts"></div>
 
   <script src="ide/core.js"></script>
   <script src="ide/strings.js"></script>
+  <script src="ide/model.js"></script>
   <script src="ide/files.js"></script>
   <script src="ide/home.js"></script>
+  <script src="ide/grid.js"></script>
+  <script src="ide/sheet.js"></script>
   <script src="ide/app.js"></script>
 </body>
 </html>

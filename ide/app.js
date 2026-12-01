@@ -29,14 +29,17 @@
     let workbook;
     try { workbook = await HC.Files.read(name); }
     catch (error) { HC.recent.remove(name); HC.fail(error, t("hc.open.failed", "Couldn't open {name}", { name })); return; }
-    HC.workbook = { name, data: workbook };
+    HC.workbook = { name, data: workbook, model: window.HyadeCalcModel.Workbook.fromJSON(workbook) };
     HC.recent.touch(name);
     document.title = `${name} · HyadeCalc`;
     document.getElementById("sheet-name").textContent = name;
     showScreen("sheet");
     HC.emit("workbook", HC.workbook);
   };
-  HC.closeWorkbook = () => { HC.workbook = null; document.title = "HyadeCalc"; showScreen("home"); };
+  HC.closeWorkbook = async () => {
+    if (HC.Sheet) await HC.Sheet.flush();
+    HC.workbook = null; document.title = "HyadeCalc"; showScreen("home");
+  };
 
   async function boot() {
     const started = Date.now();

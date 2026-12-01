@@ -1,0 +1,193 @@
+// HyadeCalc's workbook model: pure, no DOM, tested in test/model.test.js.
+// A sheet keeps only the cells that exist (a Map), so a sheet with a million rows costs nothing
+// until you use them. Row and column sizes are sparse too (Axis).
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.HyadeCalcModel = factory();
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+  const MAX_ROWS = 1048576, MAX_COLS = 16384;
+
+  // ------------------------------------------------------------------ references
+  function colName(index) {
+    let n = index + 1, out = "";
+    while (n > 0) { const m = (n - 1) % 26; out = String.fromCharCode(65 + m) + out; n = Math.floor((n - 1) / 26); }
+    return out;
+  }
+  function colIndex(name) {
+    let n = 0;
+    for (const ch of name.toUpperCase()) { if (ch < "A" || ch > "Z") return -1; n = n * 26 + (ch.charCodeAt(0) - 64); }
+    return n - 1;
+  }
+  // "B12" or "$B$12" → { r: 11, c: 1 }; null when it isn't a cell in range.
+  function parseRef(text) {
+    const m = /^\$?([A-Za-z]{1,3})\$?(\d{1,7})$/.exec(String(text).trim());
+    if (!m) return null;
+    const c = colIndex(m[1]), r = Number(m[2]) - 1;
+    return c >= 0 && c < MAX_COLS && r >= 0 && r < MAX_ROWS ? { r, c } : null;
+  }
+  const formatRef = (r, c) => colName(c) + (r + 1);
+  // "A1:C3", "A1", "B:B", "3:5" → normalized { r1, c1, r2, c2 }; null if not a range.
+  function parseRange(text) {
+    const parts = String(text).trim().split(":");
+    if (parts.length > 2) return null;
+    const one = s => {
+      const cell = parseRef(s);
+      if (cell) return cell;
+      return null;
+    };
+    if (parts.length === 1) { const a = one(parts[0]); return a ? { r1: a.r, c1: a.c, r2: a.r, c2: a.c } : null; }
+    const colOnly = parts.every(p => /^\$?[A-Za-z]{1,3}$/.test(p.trim()));
+    if (colOnly) { const a = colIndex(parts[0].replace("$", "")), b = colIndex(parts[1].replace("$", "")); return a < 0 || b < 0 || a >= MAX_COLS || b >= MAX_COLS ? null : { r1: 0, r2: MAX_ROWS - 1, c1: Math.min(a, b), c2: Math.max(a, b) }; }
+    const rowOnly = parts.every(p => /^\$?\d{1,7}$/.test(p.trim()));
+    if (rowOnly) { const a = Number(parts[0].replace("$", "")) - 1, b = Number(parts[1].replace("$", "")) - 1; return a < 0 || b < 0 || a >= MAX_ROWS || b >= MAX_ROWS ? null : { c1: 0, c2: MAX_COLS - 1, r1: Math.min(a, b), r2: Math.max(a, b) }; }
+    const a = one(parts[0]), b = one(parts[1]);
+    return a && b ? { r1: Math.min(a.r, b.r), c1: Math.min(a.c, b.c), r2: Math.max(a.r, b.r), c2: Math.max(a.c, b.c) } : null;
+  }
+  function formatRange(rg) {
+    if (rg.r1 === 0 && rg.r2 === MAX_ROWS - 1) return colName(rg.c1) + ":" + colName(rg.c2);
+    if (rg.c1 === 0 && rg.c2 === MAX_COLS - 1) return (rg.r1 + 1) + ":" + (rg.r2 + 1);
+    return rg.r1 === rg.r2 && rg.c1 === rg.c2 ? formatRef(rg.r1, rg.c1) : formatRef(rg.r1, rg.c1) + ":" + formatRef(rg.r2, rg.c2);
+  }
+  const key = (r, c) => r * MAX_COLS + c;
+  const unkey = k => ({ r: Math.floor(k / MAX_COLS), c: k % MAX_COLS });
+
+  // ------------------------------------------------------------------ Axis: sizes of rows or columns
+  // Every index has the default size unless overridden. offset(i) and indexAt(px) are O(log n).
+  class Axis {
+    constructor(def, count) { this.def = def; this.count = count; this.over = new Map(); this._dirty = true; this._keys = []; this._cum = []; }
+    _build() {
+      this._keys = [...this.over.keys()].sort((a, b) => a - b);
+      let sum = 0;
+      this._cum = this._keys.map(k => (sum += this.over.get(k) - this.def));   // _cum[j]: extra size of overrides 0..j
+      this._dirty = false;
+    }
+    size(i) { return this.over.has(i) ? this.over.get(i) : this.def; }
+    set(i, size) { if (size === this.def) this.over.delete(i); else this.over.set(i, size); this._dirty = true; }
+    // top of item i
+    offset(i) {
+      if (this._dirty) this._build();
+      let lo = 0, hi = this._keys.length;                 // number of overrides with index < i
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (this._keys[mid] < i) lo = mid + 1; else hi = mid; }
+      return i * this.def + (lo ? this._cum[lo - 1] : 0);
+    }
+    total() { return this.offset(this.count); }
+    // the item that contains pixel px (clamped)
+    indexAt(px) {
+      if (px <= 0) return 0;
+      let lo = 0, hi = this.count - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (this.offset(mid) <= px) lo = mid; else hi = mid - 1; }
+      return lo;
+    }
+    toJSON() { const o = {}; for (const k of [...this.over.keys()].sort((a, b) => a - b)) o[k] = this.over.get(k); return o; }
+    load(obj) { this.over.clear(); for (const [k, v] of Object.entries(obj || {})) if (Number(v) > 0 && Number(v) !== this.def) this.over.set(Number(k), Number(v)); this._dirty = true; }
+  }
+
+  // ------------------------------------------------------------------ typing into a cell
+  // What a user types becomes a cell: { v } for a value, { f } for a formula (text after "=").
+  function parseInput(text) {
+    if (text == null || text === "") return null;
+    const s = String(text);
+    if (s[0] === "'") return { v: s.slice(1) };                          // 'text forces text
+    if (s[0] === "=" && s.length > 1) return { f: s.slice(1) };
+    const t = s.trim();
+    if (/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)) return { v: Number(t) };
+    if (/^[+-]?(\d+\.?\d*|\.\d+)%$/.test(t)) return { v: Number(t.slice(0, -1)) / 100 };
+    const up = t.toUpperCase();
+    if (up === "TRUE" || up === "FALSE") return { v: up === "TRUE" };
+    return { v: s };
+  }
+  // The text of a cell as it is edited: formulas get their "=" back.
+  const editText = cell => !cell ? "" : cell.f != null ? "=" + cell.f : typeof cell.v === "boolean" ? (cell.v ? "TRUE" : "FALSE") : cell.v == null ? "" : String(cell.v);
+  // What the grid shows. Step 3's engine fills cell.v for formulas; until then the formula is shown as typed.
+  function display(cell) {
+    if (!cell) return "";
+    if (cell.f != null && cell.v === undefined) return "=" + cell.f;
+    const v = cell.v;
+    if (v == null) return "";
+    if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
+    if (typeof v === "number") return Number.isFinite(v) ? String(Math.round(v * 1e12) / 1e12) : "#NUM!";
+    return String(v);
+  }
+
+  // ------------------------------------------------------------------ Sheet
+  class Sheet {
+    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); }
+    get(r, c) { return this.cells.get(key(r, c)) || null; }
+    set(r, c, cell) { if (cell == null || (cell.v == null && cell.f == null)) this.cells.delete(key(r, c)); else this.cells.set(key(r, c), cell); }
+    // bounding box of the used cells, or null
+    usedRange() {
+      if (!this.cells.size) return null;
+      let r1 = Infinity, c1 = Infinity, r2 = -1, c2 = -1;
+      for (const k of this.cells.keys()) { const { r, c } = unkey(k); if (r < r1) r1 = r; if (r > r2) r2 = r; if (c < c1) c1 = c; if (c > c2) c2 = c; }
+      return { r1, c1, r2, c2 };
+    }
+    toJSON() {
+      const cells = {};
+      for (const k of [...this.cells.keys()].sort((a, b) => a - b)) { const { r, c } = unkey(k); cells[formatRef(r, c)] = this.cells.get(k); }
+      const o = { name: this.name, cells };
+      const rows = this.rows.toJSON(), cols = this.cols.toJSON();
+      if (Object.keys(rows).length) o.rows = rows;
+      if (Object.keys(cols).length) o.cols = cols;
+      return o;
+    }
+    static fromJSON(o) {
+      const sheet = new Sheet(typeof o.name === "string" && o.name ? o.name : "Sheet1");
+      for (const [ref, cell] of Object.entries(o.cells || {})) { const p = parseRef(ref); if (p && cell && typeof cell === "object") sheet.set(p.r, p.c, { ...cell }); }
+      sheet.rows.load(o.rows); sheet.cols.load(o.cols);
+      return sheet;
+    }
+  }
+
+  // ------------------------------------------------------------------ History (undo / redo)
+  // A group is one user action: { cells: [{ sheet, r, c, before, after }], sizes: [{ sheet, axis, index, before, after }] }.
+  class History {
+    constructor(limit) { this.limit = limit || 500; this.undoStack = []; this.redoStack = []; }
+    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
+    canUndo() { return this.undoStack.length > 0; }
+    canRedo() { return this.redoStack.length > 0; }
+    undo() { const g = this.undoStack.pop(); if (g) this.redoStack.push(g); return g || null; }
+    redo() { const g = this.redoStack.pop(); if (g) this.undoStack.push(g); return g || null; }
+  }
+
+  // ------------------------------------------------------------------ Workbook
+  class Workbook {
+    constructor(sheets) { this.sheets = sheets && sheets.length ? sheets : [new Sheet("Sheet1")]; this.history = new History(); }
+    static fromJSON(o) { return new Workbook(((o && o.sheets) || []).map(s => Sheet.fromJSON(s))); }
+    toJSON() { return { format: "hyadecalc", version: 1, sheets: this.sheets.map(s => s.toJSON()) }; }
+    sheet(i) { return this.sheets[i]; }
+    uniqueSheetName(base) {
+      const taken = new Set(this.sheets.map(s => s.name.toLowerCase()));
+      for (let i = this.sheets.length + 1; ; i++) { const n = `${base || "Sheet"}${i}`; if (!taken.has(n.toLowerCase())) return n; }
+    }
+    // Apply a user edit as one undoable action. edits: [{ r, c, cell }] on one sheet.
+    edit(sheetIndex, edits, extra) {
+      const sheet = this.sheets[sheetIndex], group = { cells: [], sizes: (extra && extra.sizes) || [] };
+      for (const { r, c, cell } of edits) {
+        const before = sheet.get(r, c), after = cell || null;
+        if (JSON.stringify(before) === JSON.stringify(after)) continue;
+        group.cells.push({ sheet: sheetIndex, r, c, before: before && { ...before }, after: after && { ...after } });
+        sheet.set(r, c, after && { ...after });
+      }
+      this.history.push(group);
+      return group;
+    }
+    resize(sheetIndex, axisName, index, size) {
+      const axis = this.sheets[sheetIndex][axisName], before = axis.size(index);
+      if (before === size) return null;
+      axis.set(index, size);
+      const group = { cells: [], sizes: [{ sheet: sheetIndex, axis: axisName, index, before, after: size }] };
+      this.history.push(group);
+      return group;
+    }
+    _apply(group, undo) {
+      for (const ch of (undo ? [...group.cells].reverse() : group.cells)) this.sheets[ch.sheet].set(ch.r, ch.c, (undo ? ch.before : ch.after) && { ...(undo ? ch.before : ch.after) });
+      for (const sz of group.sizes || []) this.sheets[sz.sheet][sz.axis].set(sz.index, undo ? sz.before : sz.after);
+      return group;
+    }
+    undo() { const g = this.history.undo(); return g ? this._apply(g, true) : null; }
+    redo() { const g = this.history.redo(); return g ? this._apply(g, false) : null; }
+  }
+
+  return { MAX_ROWS, MAX_COLS, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
+});
