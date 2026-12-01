@@ -8,6 +8,39 @@
   E.define = (name, def) => { E.functions[name] = def; };
   const define = E.define;
 
+  // ---------------------------------------------------------------- helpers shared by the families
+  const isMulti = v => v instanceof Arr || (v instanceof RangeVal && (v.rows > 1 || v.cols > 1));
+  const one = (v, ctx) => v instanceof RangeVal || v instanceof Arr ? E.scalar(v, ctx) : v;
+  const num1 = (v, ctx) => { const x = toNum(one(v, ctx)); return x; };
+  const str1 = (v, ctx) => toStr(one(v, ctx));
+  E.isMulti = isMulti; E.one = one; E.num1 = num1; E.str1 = str1;
+  // defineScalar("LEFT", { min, max, fn(scalar, scalar, ...) }): for functions that take single values. Given a
+  // range or an array they work on each element (so SUMPRODUCT(ABS(A1:A3)) works), as Excel does.
+  E.defineScalar = (name, def) => {
+    const { fn, ...rest } = def;
+    E.functions[name] = { ...rest, fn: (values, ctx) => {
+      // optional parameters left out arrive as undefined, and ctx is always the argument after the last parameter
+      const pad = scalars => { while (scalars.length < Math.min(rest.max, 8)) scalars.push(undefined); return scalars; };
+      if (!values.some(isMulti)) { const scalars = values.map(v => v === MISSING ? v : one(v, ctx)); for (const v of scalars) if (isErr(v) && !rest.errors) return v; return fn(...pad(scalars), ctx); }
+      const mats = values.map(v => isMulti(v) ? E.matrix(v, ctx) : null);
+      if (mats.some((m, i) => isMulti(values[i]) && !m)) return ERR.VALUE;
+      const rows = Math.max(...mats.map(m => m ? m.length : 1)), cols = Math.max(...mats.map(m => m ? m[0].length : 1)), out = [];
+      for (let i = 0; i < rows; i++) {
+        const row = [];
+        for (let j = 0; j < cols; j++) {
+          let bad = null;
+          const args = values.map((v, k) => { const m = mats[k]; if (!m) return v === MISSING ? v : one(v, ctx); const ii = m.length === 1 ? 0 : i, jj = m[0].length === 1 ? 0 : j; if (ii >= m.length || jj >= m[0].length) bad = ERR.NA; else return m[ii][jj]; });
+          row.push(bad || args.find(isErr) || fn(...pad(args), ctx));
+        }
+        out.push(row);
+      }
+      return new Arr(out);
+    } };
+  };
+  // number(s) from an argument that must be one value; null for "left out"
+  E.optionalNum = (v, ctx, fallback) => v === undefined || v === MISSING ? fallback : toNum(one(v, ctx));
+
+
   // Visit every value an argument holds: a block gives its cells (the existing ones for a range), a scalar itself.
   function each(arg, ctx, fn) {
     if (arg instanceof RangeVal) {
@@ -91,20 +124,19 @@
   };
   define("AND", { min: 1, max: 255, fn: (a, ctx) => truth(a, ctx, (x, y) => x && y, true) });
   define("OR", { min: 1, max: 255, fn: (a, ctx) => truth(a, ctx, (x, y) => x || y, false) });
-  define("NOT", { min: 1, max: 1, fn: ([v], ctx) => { const b = toBool(E.finalizeArg(v, ctx)); return isErr(b) ? b : !b; } });
-
-  define("ABS", { min: 1, max: 1, fn: ([v], ctx) => { const n = toNum(E.finalizeArg(v, ctx)); return isErr(n) ? n : Math.abs(n); } });
-  define("ROUND", { min: 2, max: 2, fn: ([v, d], ctx) => {
-    const x = toNum(E.finalizeArg(v, ctx)), k = toNum(E.finalizeArg(d, ctx));
+  E.defineScalar("NOT", { min: 1, max: 1, fn: v => { const b = toBool(v); return isErr(b) ? b : !b; } });
+  E.defineScalar("ABS", { min: 1, max: 1, fn: v => { const n = toNum(v); return isErr(n) ? n : Math.abs(n); } });
+  E.defineScalar("ROUND", { min: 2, max: 2, fn: (v, d) => {
+    const x = toNum(v), k = toNum(d);
     if (isErr(x)) return x; if (isErr(k)) return k;
     const f = Math.pow(10, Math.trunc(k)), y = Math.abs(x) * f;
     const r = Math.round(Number((y).toPrecision(15)));          // half away from zero, without 1.005*100 noise
     return Math.sign(x) * r / f;
   } });
-  define("LEN", { min: 1, max: 1, fn: ([v], ctx) => { const s = toStr(E.finalizeArg(v, ctx)); return isErr(s) ? s : s.length; } });
+  E.defineScalar("LEN", { min: 1, max: 1, fn: v => { const s = toStr(v); return isErr(s) ? s : s.length; } });
   define("CONCAT", { min: 1, max: 255, fn: (a, ctx) => { let out = ""; let error = null; for (const arg of a) each(arg, ctx, v => { if (error) return; const s = toStr(v); if (isErr(s)) error = s; else out += s; }); return error || out; } });
 
   // A scalar parameter given a range or an array: the cell of the formula's own row/column, or the first value.
-  E.finalizeArg = (v, ctx) => v instanceof RangeVal || v instanceof Arr ? E.scalar(v, ctx) : v;
+  E.finalizeArg = one;
   if (typeof module === "object" && module.exports) module.exports = E;
 })(typeof globalThis !== "undefined" ? globalThis : this);
