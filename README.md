@@ -10,9 +10,10 @@ It is built step by step, one screen at a time.
 | 2 | The grid: canvas, selection, editing, undo/redo, clipboard, sheets, autosave | done |
 | 3 | Formula engine: 155 functions (English and Italian), dependency graph, suggestions | done |
 | 4 | Cell formatting, number formats and TEXT(), merged cells, frozen panes, toolbar | done |
-| 5 | `.xlsx` and `.csv`, printing and PDF | next |
-| 6 | Sort, filter, validation, conditional formatting, tables, pivots | |
-| 7 | Charts and sparklines | |
+| 5 | Pictures and charts (8 chart types, live from the cells), move/resize/copy, paste and drop | done |
+| 6 | `.xlsx` and `.csv`, printing and PDF | next |
+| 7 | Sort, filter, validation, conditional formatting, tables, pivots, insert/delete rows and columns | |
+| 8 | Sparklines, the rest of the functions, accessibility, store release | |
 
 ### Requirements
 
@@ -26,6 +27,7 @@ A hyadeOS that serves the Store's trusted apps on the system's origin (HyadeCalc
 - `ide/strings.js`: HyadeCalc's own translations (English is the text in the code).
 - `engine/*.js`: the formula engine (lexer, parser, evaluator, dependency graph, functions by family in `engine/functions/`, English/Italian names, reference shifting). Pure, tested in Node.
 - `engine/numfmt.js`: Excel number formats (0.00, dd/mm/yyyy, [Red], E+00...), used by cells and by TEXT().
+- `engine/charts.js`: chart data, axes and drawing (pure). `ide/objects.js`, `ide/chart-dialog.js`: pictures and charts floating over the sheet.
 - `ide/toolbar.js`, `ide/format-dialog.js`: the formatting toolbar and the Format cells dialog.
 - `ide/formula-ui.js`: suggestions, coloured references, pointing and F4 while writing a formula.
 - `ide/model.js`: the workbook model (sparse cells, row and column sizes, undo history), pure and tested.

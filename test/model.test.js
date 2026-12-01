@@ -147,4 +147,28 @@ test("merges and freeze survive JSON", () => {
   wb.undo(); assert.deepStrictEqual(wb.sheet(0).freeze, { rows: 0, cols: 0 }); wb.undo(); assert.strictEqual(wb.sheet(0).merges.length, 0);
   assert.strictEqual(wb.setFreeze(0, 0, 0), null);
 });
+test("objects: add, update, order, remove, undo and redo", () => {
+  const wb = new M.Workbook(), IMG = "data:image/png;base64,AAAA";
+  const a = wb.addObject(0, { type: "image", src: IMG, r: 2, c: 1, w: 100, h: 80 }), b = wb.addObject(0, { type: "chart", kind: "column", range: { r1: 0, c1: 0, r2: 3, c2: 2 }, w: 300, h: 200 });
+  assert.deepStrictEqual([a.id, b.id], ["o1", "o2"]); assert.strictEqual(wb.sheet(0).objects.length, 2);
+  wb.updateObject(0, "o2", { title: "Sales", w: 400 }); assert.strictEqual(wb.sheet(0).objects[1].title, "Sales"); assert.strictEqual(wb.sheet(0).objects[1].w, 400);
+  wb.updateObject(0, "o1", { w: 1, h: 99999 }); assert.deepStrictEqual([wb.sheet(0).objects[0].w, wb.sheet(0).objects[0].h], [20, 4000], "sizes are kept sane");
+  wb.orderObject(0, "o1", "front"); assert.deepStrictEqual(wb.sheet(0).objects.map(o => o.id), ["o2", "o1"]);
+  wb.removeObject(0, "o2"); assert.strictEqual(wb.sheet(0).objects.length, 1);
+  wb.undo(); assert.strictEqual(wb.sheet(0).objects.length, 2); wb.undo(); assert.deepStrictEqual(wb.sheet(0).objects.map(o => o.id), ["o1", "o2"]);
+  wb.undo(); wb.undo(); assert.strictEqual(wb.sheet(0).objects[1].title, undefined); wb.undo(); wb.undo(); assert.strictEqual(wb.sheet(0).objects.length, 0);
+  wb.redo(); assert.strictEqual(wb.sheet(0).objects.length, 1);
+});
+test("objects: live changes are recorded once, bad objects are refused, JSON round trip", () => {
+  const wb = new M.Workbook(); wb.addObject(0, { type: "image", src: "data:image/png;base64,AAAA", w: 50, h: 50 });
+  const before = wb.sheet(0).objects.map(o => ({ ...o })); wb.sheet(0).objects[0].r = 5; wb.sheet(0).objects[0].dx = 12;
+  assert.ok(wb.recordObjects(0, before)); assert.strictEqual(wb.recordObjects(0, wb.sheet(0).objects.map(o => ({ ...o }))), null, "no change, no step");
+  wb.undo(); assert.strictEqual(wb.sheet(0).objects[0].r, 0);
+  assert.strictEqual(wb.addObject(0, { type: "image", src: "http://evil/x.png" }), null); assert.strictEqual(wb.addObject(0, { type: "script" }), null); assert.strictEqual(wb.addObject(0, { type: "chart" }), null);
+  wb.addObject(0, { type: "chart", kind: "pie", range: { r1: 0, c1: 0, r2: 2, c2: 1 }, title: "T" });
+  const back = M.Workbook.fromJSON(JSON.parse(JSON.stringify(wb.toJSON()))); assert.strictEqual(back.sheet(0).objects.length, 2); assert.strictEqual(back.sheet(0).objects[1].title, "T");
+  assert.strictEqual(back.nextObjectId(), "o3");
+  const dirty = M.Workbook.fromJSON({ sheets: [{ name: "S", objects: [{ id: "o1", type: "image", src: "javascript:alert(1)" }, { id: "o2", type: "x" }, null, { id: "o3", type: "chart", range: { r1: 0, c1: 0, r2: 1, c2: 1 }, w: -5 }] }] });
+  assert.deepStrictEqual(dirty.sheet(0).objects.map(o => o.id), ["o3"]); assert.strictEqual(dirty.sheet(0).objects[0].w, 20);
+});
 console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);

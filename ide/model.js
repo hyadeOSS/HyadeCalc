@@ -146,9 +146,20 @@
     return a.v === b.v;
   }
 
+  // ------------------------------------------------------------------ floating objects: images and charts
+  // { id, type: "image"|"chart", r, c, dx, dy (the cell it hangs on and the offset in it), w, h, ... }
+  const num = (v, lo, hi, d) => Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d;
+  function cleanObject(x) {
+    if (!x || typeof x !== "object" || (x.type !== "image" && x.type !== "chart") || typeof x.id !== "string") return null;
+    const o = { ...x, r: num(x.r, 0, MAX_ROWS - 1, 0), c: num(x.c, 0, MAX_COLS - 1, 0), dx: num(x.dx, -5000, 5000, 0), dy: num(x.dy, -5000, 5000, 0), w: num(x.w, 20, 4000, 320), h: num(x.h, 20, 4000, 200) };
+    if (x.type === "image" && (typeof x.src !== "string" || !x.src.startsWith("data:image/"))) return null;
+    if (x.type === "chart") { if (!x.range || !Number.isFinite(x.range.r1)) return null; }
+    return o;
+  }
+
   // ------------------------------------------------------------------ Sheet
   class Sheet {
-    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; }
+    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; this.objects = []; }
     get(r, c) { return this.cells.get(key(r, c)) || null; }
     // a cell exists while it holds a value, a formula or a style
     set(r, c, cell) { if (cell == null || (cell.v == null && cell.f == null && !cell.s)) this.cells.delete(key(r, c)); else this.cells.set(key(r, c), cell); }
@@ -172,6 +183,7 @@
       if (Object.keys(cols).length) o.cols = cols;
       if (this.colStyles.size) o.colStyles = Object.fromEntries(this.colStyles);
       if (this.rowStyles.size) o.rowStyles = Object.fromEntries(this.rowStyles);
+      if (this.objects.length) o.objects = this.objects.map(x => ({ ...x }));
       if (this.merges.length) o.merges = this.merges.map(m => [m.r1, m.c1, m.r2, m.c2]);
       if (this.freeze.rows || this.freeze.cols) o.freeze = { ...this.freeze };
       return o;
@@ -183,6 +195,7 @@
       for (const [k, v] of Object.entries(o.colStyles || {})) if (v) sheet.colStyles.set(Number(k), v);
       for (const [k, v] of Object.entries(o.rowStyles || {})) if (v) sheet.rowStyles.set(Number(k), v);
       for (const m of o.merges || []) if (Array.isArray(m) && m.length === 4 && m[2] >= m[0] && m[3] >= m[1] && (m[2] > m[0] || m[3] > m[1])) sheet.merges.push({ r1: m[0], c1: m[1], r2: m[2], c2: m[3] });
+      for (const x of o.objects || []) { const clean = cleanObject(x); if (clean) sheet.objects.push(clean); }
       if (o.freeze) sheet.freeze = { rows: Math.max(0, Math.min(1000, o.freeze.rows | 0)), cols: Math.max(0, Math.min(100, o.freeze.cols | 0)) };
       return sheet;
     }
@@ -192,7 +205,7 @@
   // A group is one user action: { cells: [{ sheet, r, c, before, after }], sizes: [{ sheet, axis, index, before, after }] }.
   class History {
     constructor(limit) { this.limit = limit || 500; this.undoStack = []; this.redoStack = []; }
-    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length) && !(group.merges && group.merges.length) && !(group.freezes && group.freezes.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
+    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length) && !(group.merges && group.merges.length) && !(group.freezes && group.freezes.length) && !(group.objects && group.objects.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
     canUndo() { return this.undoStack.length > 0; }
     canRedo() { return this.redoStack.length > 0; }
     undo() { const g = this.undoStack.pop(); if (g) this.redoStack.push(g); return g || null; }
@@ -203,7 +216,7 @@
   class Workbook {
     constructor(sheets, Engine, options) {
       this.sheets = sheets && sheets.length ? sheets : [new Sheet("Sheet1")]; this.history = new History();
-      this.styles = [{}]; this._styleIds = new Map([["{}", 0]]);
+      this.styles = [{}]; this._styleIds = new Map([["{}", 0]]); this.objRev = 0;
       for (const st of (options && options.styles) || []) this.styleId(st);
       this.engine = Engine ? new Engine(this, options) : null;
       if (this.engine) this.engine.rebuild();
@@ -282,6 +295,25 @@
       if (this.history.undoStack[this.history.undoStack.length - 1] !== group) this.history.push(group);      // edit() skips a group with no cell changes
       return group;
     }
+    // ---- floating objects. Each change is one undoable step: the list of objects before and after.
+    nextObjectId() { let n = 0; for (const sh of this.sheets) for (const o of sh.objects) n = Math.max(n, Number(String(o.id).slice(1)) || 0); return "o" + (n + 1); }
+    _objects(sheetIndex, mutate) {
+      const sheet = this.sheets[sheetIndex], before = sheet.objects.map(o => ({ ...o }));
+      mutate(sheet.objects);
+      return this.recordObjects(sheetIndex, before);
+    }
+    // for changes made live (dragging): pass the list as it was before
+    recordObjects(sheetIndex, before) {
+      const after = this.sheets[sheetIndex].objects.map(o => ({ ...o }));
+      if (JSON.stringify(before) === JSON.stringify(after)) return null;
+      const group = { cells: [], sizes: [], objects: [{ sheet: sheetIndex, before, after }] };
+      this.history.push(group); this.objRev++; return group;
+    }
+    addObject(sheetIndex, obj) { const o = cleanObject({ ...obj, id: obj.id || this.nextObjectId() }); if (!o) return null; this._objects(sheetIndex, list => list.push(o)); return o; }
+    updateObject(sheetIndex, id, patch) { return this._objects(sheetIndex, list => { const i = list.findIndex(o => o.id === id); if (i >= 0) list[i] = cleanObject({ ...list[i], ...patch }) || list[i]; }); }
+    removeObject(sheetIndex, id) { return this._objects(sheetIndex, list => { const i = list.findIndex(o => o.id === id); if (i >= 0) list.splice(i, 1); }); }
+    // z-order: "front" or "back"
+    orderObject(sheetIndex, id, where) { return this._objects(sheetIndex, list => { const i = list.findIndex(o => o.id === id); if (i < 0) return; const [o] = list.splice(i, 1); if (where === "front") list.push(o); else list.unshift(o); }); }
     setFreeze(sheetIndex, rows, cols) {
       const sheet = this.sheets[sheetIndex], before = { ...sheet.freeze }, after = { rows: Math.max(0, rows | 0), cols: Math.max(0, cols | 0) };
       if (before.rows === after.rows && before.cols === after.cols) return null;
@@ -346,6 +378,7 @@
       for (const sz of group.sizes || []) this.sheets[sz.sheet][sz.axis].set(sz.index, undo ? sz.before : sz.after);
       for (const as of group.axisStyles || []) { const map = as.kind === "row" ? this.sheets[as.sheet].rowStyles : this.sheets[as.sheet].colStyles, id = undo ? as.before : as.after; if (id) map.set(as.index, id); else map.delete(as.index); }
       for (const mg of group.merges || []) this.sheets[mg.sheet].merges = (undo ? mg.before : mg.after).map(m => ({ ...m }));
+      for (const og of group.objects || []) { this.sheets[og.sheet].objects = (undo ? og.before : og.after).map(o => ({ ...o })); this.objRev++; }
       for (const fz of group.freezes || []) this.sheets[fz.sheet].freeze = { ...(undo ? fz.before : fz.after) };
       this._recalc(group);
       return group;
@@ -354,5 +387,5 @@
     redo() { const g = this.history.redo(); return g ? this._apply(g, false) : null; }
   }
 
-  return { MAX_ROWS, MAX_COLS, sameCell, cleanStyle, mergeStyle, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
+  return { MAX_ROWS, MAX_COLS, sameCell, cleanStyle, mergeStyle, cleanObject, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
 });

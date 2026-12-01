@@ -212,6 +212,7 @@
       ctx.restore();
     };
     colHeader(c1, c2, bx0, viewW); if (fc) colHeader(0, fc - 1, HEAD_W, bx0);
+    if (G.afterDraw) G.afterDraw();
     rowHeader(r1, r2, by0, viewH); if (fr) rowHeader(0, fr - 1, HEAD_H, by0);
     ctx.fillStyle = colors.line; ctx.fillRect(HEAD_W - 1, 0, 1, viewH); ctx.fillRect(0, HEAD_H - 1, viewW, 1);
     ctx.textAlign = "left";
@@ -350,6 +351,7 @@
     if (am) anchor = { r: am.r1, c: am.c1 };                          // the active cell of a merged block is its top-left
     focus = f ? { r: clamp(f.r, 0, MAX_ROWS - 1), c: clamp(f.c, 0, MAX_COLS - 1) } : { ...anchor };
     G.sel = rect();
+    if (G.cellSelected) G.cellSelected();                              // choosing a cell lets go of a picture or chart
     if (!keep) reveal(focus.r, focus.c);
     invalidate(); G.onSelection(G.sel, anchor);
   }
@@ -606,7 +608,7 @@
   document.addEventListener("copy", event => { if (!canHandleClipboard(event)) return; doCopy(event, false); });
   document.addEventListener("cut", event => { if (!canHandleClipboard(event)) return; doCopy(event, true); });
   document.addEventListener("paste", event => { if (!canHandleClipboard(event)) return; doPaste(event); });
-  const canHandleClipboard = event => HC.screen === "sheet" && G.wb && !G.editing && !(event.target && /^(INPUT|TEXTAREA)$/.test(event.target.tagName)) && !document.querySelector(".scrim");
+  const canHandleClipboard = event => HC.screen === "sheet" && G.wb && !G.editing && !G.objectSelected && !(event.target && /^(INPUT|TEXTAREA)$/.test(event.target.tagName)) && !document.querySelector(".scrim");
   function doCopy(event, cut) {
     const s = rect(), { text, cells } = toTSV(s);
     event.clipboardData.setData("text/plain", text); event.preventDefault();
@@ -615,7 +617,7 @@
   }
   function doPaste(event) {
     const text = event.clipboardData.getData("text/plain");
-    if (text == null) return;
+    if (text == null || (!text && event.clipboardData.files && event.clipboardData.files.length)) return;       // a picture is not a cell
     event.preventDefault();
     const edits = [], s = rect();
     let grid, internal = !!(clip && clip.text === text);
@@ -698,6 +700,12 @@
     return true;
   };
   G.freeze = () => ({ ...sheet().freeze });
+  // for the layer of images and charts above the grid
+  G.geom = {
+    HEAD_W, HEAD_H, colX, rowY, colAt, rowAt, scroll, view: () => ({ w: viewW, h: viewH }),
+    // the cell a pixel of the sheet is over, and the offset inside it
+    anchorAt: (x, y) => { const c = colAt(Math.max(HEAD_W, Math.min(viewW - 1, x))), r = rowAt(Math.max(HEAD_H, Math.min(viewH - 1, y))); return { r, c, dx: Math.round(x - colX(c)), dy: Math.round(y - rowY(r)) }; }
+  };
   G.activeMerged = () => !!sheet().mergeAt(anchor.r, anchor.c);
   G.applyBorders = (mode, border) => {
     const g = G.wb.borders(G.sheetIndex, rect(), mode, border);

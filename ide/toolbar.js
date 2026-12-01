@@ -112,6 +112,16 @@
       { icon: "lock_open", label: t("hc.fmt.unfreeze", "Unfreeze panes"), disabled: !on, action: () => { G.setFreeze(0, 0); G.focus(); } }]);
   });
 
+  // inserting charts and pictures
+  const chartBtn = mk("bar_chart", t("hc.chart.insert", "Insert chart"), () => {
+    const O = HC.Objects; if (!O || !O.KINDS) return;
+    HC.menu(chartBtn, O.KINDS.map(([k, ic, name]) => ({ icon: ic, label: name(), action: () => { O.insertChart(k); } })));
+  });
+  const imageBtn = mk("add_photo_alternate", t("hc.obj.insert-image", "Insert picture"), () => HC.Objects.pickImage());
+  const chartSettings = mk("tune", t("hc.chart.edit", "Edit chart"), () => { const o = HC.Objects && HC.Objects.selected && G.wb.sheet(G.sheetIndex).objects.find(x => x.id === HC.Objects.selected); if (o && o.type === "chart") G.openChartDialog(o); });
+  chartSettings.style.display = "none";
+  HC.on("objectselect", id => { const o = id && G.wb.sheet(G.sheetIndex).objects.find(x => x.id === id); chartSettings.style.display = o && o.type === "chart" ? "" : "none"; });
+
   // painting a format from one cell onto others
   let painter = null;
   const paintB = mk("format_paint", t("hc.fmt.painter", "Copy formatting"), () => { painter = painter === null ? (G.activeCell() ? G.activeCell().s || 0 : 0) : null; show(); });
@@ -125,7 +135,8 @@
     nfBtn,
     mk(HC.i18n.language === "it" ? "euro" : "attach_money", t("hc.fmt.currency", "Currency"), () => apply({ nf: currencyCode() })), mk("percent", t("hc.fmt.percent", "Percent"), () => apply({ nf: "0%" })), mk("more_horiz", t("hc.fmt.thousands", "Thousands separator"), () => apply({ nf: "#,##0.00" }), "text"),
     mk("decimal_decrease", t("hc.fmt.dec-less", "Fewer decimals"), () => decimals(-1)), mk("decimal_increase", t("hc.fmt.dec-more", "More decimals"), () => decimals(1)), sep(),
-    paintB, mk("format_clear", t("hc.fmt.clear", "Clear formatting"), () => apply({ __clear: true }))
+    paintB, mk("format_clear", t("hc.fmt.clear", "Clear formatting"), () => apply({ __clear: true })), sep(),
+    chartBtn, imageBtn, chartSettings
   );
   const merged = { show: () => {} };
   void merged;
