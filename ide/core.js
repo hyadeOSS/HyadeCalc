@@ -52,7 +52,7 @@
     for (const [key, value] of Object.entries(attrs || {})) {
       if (value == null || value === false) continue;
       if (key === "class") node.className += (node.className ? " " : "") + value;
-      else if (key === "style" && typeof value === "object") Object.assign(node.style, value);
+      else if (key === "style" && typeof value === "object") { for (const [prop, v] of Object.entries(value)) { if (prop.startsWith("--")) node.style.setProperty(prop, v); else node.style[prop] = v; } }
       else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2), value);
       else if (key === "text") node.textContent = value;
       else node.setAttribute(key, value === true ? "" : value);

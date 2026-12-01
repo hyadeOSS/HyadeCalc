@@ -14,7 +14,11 @@ const disk = new Map();
 const dir = p => { if (!disk.has(p)) return null; return disk.get(p); };
 disk.set("/home", new Map());
 const seed = (name, mtime, sheets) => { disk.get("/home/HyadeCalc") || disk.set("/home/HyadeCalc", new Map()); disk.get("/home/HyadeCalc").set(name, { content: JSON.stringify({ format: "hyadecalc", version: 1, sheets: sheets || [{ name: "Sheet1", cells: {} }] }), mtime }); };
-if (process.env.SEED !== "0") { seed("Budget 2026.hyadecalc.json", Date.now() - 3600e3); seed("Class grades.hyadecalc.json", Date.now() - 86400e3 * 2); seed("Inventory.hyadecalc.json", Date.now() - 86400e3 * 9); }
+const rows = (...r) => { const o = {}; r.forEach((row, i) => row.forEach((v, j) => { if (v !== "") o[String.fromCharCode(65 + j) + (i + 1)] = { v }; })); return o; };
+const sheetOf = cells => [{ name: "Sheet1", cells }];
+if (process.env.SEED !== "0") { seed("Budget 2026.hyadecalc.json", Date.now() - 3600e3, sheetOf(rows(["Item", "Q1", "Q2", "Q3", "Total"], ["Bread", 120, 135, 150, 405], ["Milk", 80, 95, 90, 265], ["Rent", 900, 900, 900, 2700], ["Power", 140, 120, 110, 370])));
+  seed("Class grades.hyadecalc.json", Date.now() - 86400e3 * 2, sheetOf(rows(["Student", "Math", "Art", "Avg"], ["Ada", 9, 8, 8.5], ["Bruno", 7, 9, 8], ["Chiara", 10, 10, 10])));
+  seed("Inventory.hyadecalc.json", Date.now() - 86400e3 * 9); }
 const json = (res, code, body) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
 const body = req => new Promise(resolve => { let s = ""; req.on("data", c => s += c); req.on("end", () => { try { resolve(JSON.parse(s || "{}")); } catch (e) { resolve({}); } }); });
 http.createServer(async (req, res) => {

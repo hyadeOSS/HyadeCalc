@@ -51,6 +51,7 @@ window.HyadeCalc.strings = {
     "hc.learn.offline-text": "Tutto gira sul tuo computer: i fogli restano tuoi.",
     "hc.learn.xlsx": "Apre e salva .xlsx e .csv",
     "hc.learn.xlsx-text": "Scambia file con Excel e LibreOffice senza perdere formati e formule.",
+    "hc.credit.by": "di",
     "hc.common.close": "Chiudi",
     "hc.common.cancel": "Annulla",
     "hc.common.ok": "OK",

@@ -6,6 +6,7 @@
   const HOME = "/home/HyadeCalc";
   const EXT = ".hyadecalc.json";
   const q = encodeURIComponent;
+  const previews = new Map();
 
   const validName = name => typeof name === "string" && /^[^/\\\0<>:"|?*\x00-\x1f]+$/.test(name) && name.trim() === name &&
     name !== "." && name !== ".." && !name.startsWith(".") && name.length <= 80;
@@ -39,6 +40,15 @@
     async read(name) {
       const data = await HC.api(`/api/system/files/content?path=${q(HOME)}&name=${q(fileOf(name))}`);
       return JSON.parse(data.content);
+    },
+    // The first cells of the first sheet, for the welcome screen's thumbnails. Cached by mtime.
+    async preview(doc) {
+      const hit = previews.get(doc.name);
+      if (hit && hit.modified === doc.modified) return hit.cells;
+      let cells = {};
+      try { const book = await HC.Files.read(doc.name); cells = (book.sheets && book.sheets[0] && book.sheets[0].cells) || {}; } catch (error) {}
+      previews.set(doc.name, { modified: doc.modified, cells });
+      return cells;
     },
     write: (name, workbook) => HC.api("/api/system/files/content", { path: HOME, name: fileOf(name), content: JSON.stringify(workbook) }),
     rename: (from, to) => HC.api("/api/system/files/rename", { path: HOME, oldName: fileOf(from), newName: fileOf(to) }),

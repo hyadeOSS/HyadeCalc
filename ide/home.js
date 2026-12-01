@@ -41,7 +41,9 @@
         const shown = items.filter(item => !q || item.name.toLowerCase().includes(q));
         if (!shown.length) return;
         list.append(el("div.home-section", {}, title));
-        for (const item of shown) list.append(row(item, delay++, items === recent));
+        const grid = el("div.doc-grid");
+        for (const item of shown) grid.append(card(item, delay++, items === recent));
+        list.append(grid);
       };
       section(t("hc.home.recent", "Recent"), recent);
       section(recent.length ? t("hc.home.others", "Other workbooks") : t("hc.home.documents", "Workbooks"), others);
@@ -51,22 +53,56 @@
     setTimeout(() => search.focus());
   }
 
+  // A workbook as a card: a thumbnail of its first cells, then its name and when it changed.
+  const COLS = 6, ROWS = 6;
+  const colName = i => String.fromCharCode(65 + i);
+  const shortText = v => { const text = v == null ? "" : String(v); return text.length > 9 ? text.slice(0, 8) + "…" : text; };
+  function thumb(doc) {
+    const grid = el("div.thumb-grid");
+    grid.append(el("i.corner"));
+    for (let c = 0; c < COLS; c++) grid.append(el("i.head", {}, colName(c)));
+    for (let r = 1; r <= ROWS; r++) {
+      grid.append(el("i.rowh", {}, String(r)));
+      for (let c = 0; c < COLS; c++) grid.append(el("i.cell", { "data-ref": colName(c) + r }));
+    }
+    HC.Files.preview(doc).then(cells => {
+      let filled = 0;
+      for (const node of grid.querySelectorAll(".cell")) {
+        const cell = cells[node.dataset.ref];
+        if (!cell || cell.v == null || cell.v === "") continue;
+        node.textContent = shortText(cell.v);
+        node.classList.toggle("num", typeof cell.v === "number");
+        filled++;
+      }
+      grid.parentNode && grid.parentNode.classList.toggle("blank", filled === 0);
+    });
+    return grid;
+  }
+  function card(doc, delay, isRecent) {
+    const open = () => HC.openWorkbook(doc.name);
+    return el("div.doc-card", { style: { animationDelay: Math.min(delay, 12) * 30 + "ms" }, tabindex: "0", role: "button", "aria-label": doc.name, onclick: open, onkeydown: event => { if (event.key === "Enter") open(); } },
+      el("div.thumb", { style: { "--tile": HC.tileStyle(doc.name).replace("background: ", "") } }, thumb(doc)),
+      el("div.card-meta", { style: { "--tile": HC.tileStyle(doc.name).replace("background: ", "") } }, el("span.thumb-badge", {}, icon("table_chart", "fill")), el("div.card-text", {}, el("b", {}, doc.name), el("span", {}, HC.relTime(doc.modified)))),
+      el("button.icon-btn.row-more", { "aria-label": t("hc.home.more", "More"), onclick: event => { event.stopPropagation(); menuFor(event.currentTarget, doc, open, isRecent); } }, icon("more_horiz")));
+  }
+  function menuFor(anchor, doc, open, isRecent) {
+    HC.menu(anchor, [
+      { icon: "open_in_new", label: t("hc.home.open-one", "Open"), action: open },
+      { icon: "edit", label: t("hc.home.rename", "Rename"), action: () => renameWorkbook(doc) },
+      isRecent ? { icon: "history_toggle_off", label: t("hc.home.forget", "Remove from recent"), action: () => { HC.recent.remove(doc.name); render(); } } : null,
+      "-",
+      { icon: "delete", label: t("hc.home.delete", "Move to trash"), danger: true, action: () => trashWorkbook(doc) }
+    ]);
+  }
+
+  // The compact row, used by the Open dialog.
   function row(doc, delay, isRecent) {
     const open = () => HC.openWorkbook(doc.name);
     return el("div.doc-row", { style: { animationDelay: Math.min(delay, 12) * 30 + "ms" }, tabindex: "0", role: "button", onclick: open, onkeydown: event => { if (event.key === "Enter") open(); } },
       el("div.doc-tile", { style: { cssText: HC.tileStyle(doc.name) } }, icon("table_chart", "fill")),
       el("div.doc-meta", {}, el("b", {}, doc.name), el("span", {}, "~/HyadeCalc/" + doc.file)),
       el("span.doc-when", {}, HC.relTime(doc.modified)),
-      el("button.icon-btn.row-more", { "aria-label": t("hc.home.more", "More"), onclick: event => {
-        event.stopPropagation();
-        HC.menu(event.currentTarget, [
-          { icon: "open_in_new", label: t("hc.home.open-one", "Open"), action: open },
-          { icon: "edit", label: t("hc.home.rename", "Rename"), action: () => renameWorkbook(doc) },
-          isRecent ? { icon: "history_toggle_off", label: t("hc.home.forget", "Remove from recent"), action: () => { HC.recent.remove(doc.name); render(); } } : null,
-          "-",
-          { icon: "delete", label: t("hc.home.delete", "Move to trash"), danger: true, action: () => trashWorkbook(doc) }
-        ]);
-      } }, icon("more_horiz")));
+      el("button.icon-btn.row-more", { "aria-label": t("hc.home.more", "More"), onclick: event => { event.stopPropagation(); menuFor(event.currentTarget, doc, open, isRecent); } }, icon("more_horiz")));
   }
 
   function renderLearn(main) {
