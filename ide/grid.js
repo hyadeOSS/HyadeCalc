@@ -23,7 +23,7 @@
   // ------------------------------------------------------------------ colors (follow the theme)
   function readColors() {
     const s = getComputedStyle(wrap), v = name => s.getPropertyValue(name).trim();
-    colors = { bg: v("--g-bg"), line: v("--g-line"), head: v("--g-head"), headText: v("--g-head-text"), headSel: v("--g-head-sel"), text: v("--g-text"), accent: v("--g-accent"), accentSoft: v("--g-accent-soft"), num: v("--g-num") || v("--g-text") };
+    colors = { bg: v("--g-bg"), line: v("--g-line"), head: v("--g-head"), headText: v("--g-head-text"), headSel: v("--g-head-sel"), text: v("--g-text"), accent: v("--g-accent"), accentSoft: v("--g-accent-soft"), num: v("--g-num") || v("--g-text"), err: v("--g-err") || "#e5484d" };
   }
   new MutationObserver(() => { readColors(); invalidate(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
@@ -118,19 +118,19 @@
     const text = M.display(cell);
     if (text === "") return;
     const x = colX(c), y = rowY(r), w = colX(c + 1) - x, h = rowY(r + 1) - y;
-    const isNum = typeof cell.v === "number", isBool = typeof cell.v === "boolean";
-    ctx.fillStyle = isNum ? colors.num : colors.text;
+    const isNum = typeof cell.v === "number", isBool = typeof cell.v === "boolean", isErr = !!cell.v && typeof cell.v === "object" && typeof cell.v.err === "string";
+    ctx.fillStyle = isErr ? colors.err : isNum ? colors.num : colors.text;
     ctx.save();
     ctx.beginPath();
     let clipW = w;
-    if (!isNum && !isBool) {                                        // text spills into empty neighbours on the right
+    if (!isNum && !isBool && !isErr) {                              // text spills into empty neighbours on the right
       let cc = c + 1;
       while (cc <= lastCol + 1 && clipW < 2000 && !sh.get(r, cc)) { clipW += sh.cols.size(cc); cc++; }
     }
     ctx.rect(x + 1, y + 1, clipW - 2, h - 2); ctx.clip();
     const ty = y + h / 2 + 1;
     if (isNum) { ctx.textAlign = "right"; ctx.fillText(text, x + w - PAD, ty); }
-    else if (isBool) { ctx.textAlign = "center"; ctx.fillText(text, x + w / 2, ty); }
+    else if (isBool || isErr) { ctx.textAlign = "center"; ctx.fillText(text, x + w / 2, ty); }
     else { ctx.textAlign = "left"; ctx.fillText(text, x + PAD, ty); }
     ctx.restore(); ctx.textAlign = "left";
   }

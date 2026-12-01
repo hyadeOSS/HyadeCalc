@@ -170,9 +170,9 @@ input, textarea, select { border: 0; }
 .fx-label { font: italic 600 13px Georgia, serif; color: var(--accent); }
 
 /* the grid is solid, like a sheet of paper, so numbers stay easy to read */
-.grid-wrap { --g-bg: #1a211f; --g-line: rgba(255, 255, 255, 0.09); --g-head: #222b28; --g-head-text: #8a9a94; --g-head-sel: rgba(34, 176, 125, 0.22); --g-text: #e6ece9; --g-num: #e6ece9; --g-accent: var(--accent); --g-accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+.grid-wrap { --g-bg: #1a211f; --g-line: rgba(255, 255, 255, 0.09); --g-head: #222b28; --g-head-text: #8a9a94; --g-head-sel: rgba(34, 176, 125, 0.22); --g-text: #e6ece9; --g-num: #e6ece9; --g-err: #ff6b73; --g-accent: var(--accent); --g-accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
   position: relative; flex: 1; min-height: 0; background: var(--g-bg); }
-:root[data-theme="light"] .grid-wrap { --g-bg: #ffffff; --g-line: rgba(0, 0, 0, 0.11); --g-head: #f1f4f3; --g-head-text: #6b7a75; --g-head-sel: rgba(34, 176, 125, 0.2); --g-text: #18211e; --g-num: #18211e; }
+:root[data-theme="light"] .grid-wrap { --g-bg: #ffffff; --g-line: rgba(0, 0, 0, 0.11); --g-head: #f1f4f3; --g-head-text: #6b7a75; --g-head-sel: rgba(34, 176, 125, 0.2); --g-text: #18211e; --g-num: #18211e; --g-err: #d6323b; }
 .grid-scroll { position: absolute; inset: 0; overflow: auto; }
 .grid-scroll:focus-visible { box-shadow: none !important; }
 #grid-spacer { width: 1px; height: 1px; }

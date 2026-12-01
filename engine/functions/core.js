@@ -40,8 +40,24 @@
   }
   E.numbers = numbers; E.each = each;
 
-  define("SUM", { min: 1, max: 255, fn: (a, ctx) => { const r = numbers(a, ctx); if (r.error) return r.error; let s = 0; for (const n of r.nums) s += n; return s; } });
-  define("AVERAGE", { min: 1, max: 255, fn: (a, ctx) => { const r = numbers(a, ctx); if (r.error) return r.error; if (!r.nums.length) return ERR.DIV0; let s = 0; for (const n of r.nums) s += n; return s / r.nums.length; } });
+  // The total and the count of numbers, for SUM, AVERAGE: big ranges come from the engine's column totals.
+  function accumulate(args, ctx) {
+    let sum = 0, count = 0;
+    for (const arg of args) {
+      if (arg instanceof RangeVal && ctx.env.aggregate) {
+        const agg = ctx.env.aggregate(arg.sheet, arg.r1, arg.c1, arg.r2, arg.c2);
+        if (agg) { if (agg.error) return { error: agg.error }; sum += agg.sum; count += agg.count; continue; }
+      }
+      const r = numbers([arg], ctx);
+      if (r.error) return { error: r.error };
+      for (const n of r.nums) { sum += n; count++; }
+    }
+    return { sum, count };
+  }
+  E.accumulate = accumulate;
+
+  define("SUM", { min: 1, max: 255, fn: (a, ctx) => { const r = accumulate(a, ctx); return r.error || r.sum; } });
+  define("AVERAGE", { min: 1, max: 255, fn: (a, ctx) => { const r = accumulate(a, ctx); if (r.error) return r.error; return r.count ? r.sum / r.count : ERR.DIV0; } });
   define("MIN", { min: 1, max: 255, fn: (a, ctx) => { const r = numbers(a, ctx); if (r.error) return r.error; let m = Infinity; for (const n of r.nums) if (n < m) m = n; return r.nums.length ? m : 0; } });
   define("MAX", { min: 1, max: 255, fn: (a, ctx) => { const r = numbers(a, ctx); if (r.error) return r.error; let m = -Infinity; for (const n of r.nums) if (n > m) m = n; return r.nums.length ? m : 0; } });
   define("COUNT", { min: 1, max: 255, errors: true, fn: (a, ctx) => {

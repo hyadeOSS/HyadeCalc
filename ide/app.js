@@ -29,7 +29,7 @@
     let workbook;
     try { workbook = await HC.Files.read(name); }
     catch (error) { HC.recent.remove(name); HC.fail(error, t("hc.open.failed", "Couldn't open {name}", { name })); return; }
-    HC.workbook = { name, data: workbook, model: window.HyadeCalcModel.Workbook.fromJSON(workbook) };
+    HC.workbook = { name, data: workbook, model: window.HyadeCalcModel.Workbook.fromJSON(workbook, window.HyadeCalcEngine && window.HyadeCalcEngine.Engine) };
     HC.recent.touch(name);
     document.title = `${name} · HyadeCalc`;
     document.getElementById("sheet-name").textContent = name;

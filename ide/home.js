@@ -70,7 +70,7 @@
       for (const node of grid.querySelectorAll(".cell")) {
         const cell = cells[node.dataset.ref];
         if (!cell || cell.v == null || cell.v === "") continue;
-        node.textContent = shortText(cell.v);
+        node.textContent = typeof cell.v === "object" ? shortText(cell.v.err) : shortText(cell.v);
         node.classList.toggle("num", typeof cell.v === "number");
         filled++;
       }

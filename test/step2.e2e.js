@@ -41,7 +41,7 @@ const check = (name, ok, extra) => { console.log(`${ok ? "PASS" : "FAIL"}  ${nam
   await page.keyboard.type("42"); await press("Tab");
   check("numbers are numbers and Tab moves right", (await cell(1, 6)).v === 42 && (await nameBox()) === "H2");
   await page.keyboard.type("=B2*2"); await press("Enter");
-  check("a formula is stored as a formula", (await cell(1, 7)).f === "B2*2");
+  check("a formula is stored as a formula", (await cell(1, 7)).f === "B2*2" && (await cell(1, 7)).v === 240);
   await page.keyboard.type("abc"); await press("Escape");
   check("Escape cancels an edit", (await cell(2, 7)) === null);
   // undo / redo

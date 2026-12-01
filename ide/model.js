@@ -105,9 +105,17 @@
     if (cell.f != null && cell.v === undefined) return "=" + cell.f;
     const v = cell.v;
     if (v == null) return "";
+    if (typeof v === "object" && typeof v.err === "string") return v.err;
     if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
     if (typeof v === "number") return Number.isFinite(v) ? String(Math.round(v * 1e12) / 1e12) : "#NUM!";
     return String(v);
+  }
+
+  // two cells are the same edit when they hold the same value or the same formula (a formula's computed value doesn't count)
+  function sameCell(a, b) {
+    if (!a || !b) return !a && !b;
+    if (a.f != null || b.f != null) return a.f === b.f;
+    return a.v === b.v;
   }
 
   // ------------------------------------------------------------------ Sheet
@@ -152,8 +160,15 @@
 
   // ------------------------------------------------------------------ Workbook
   class Workbook {
-    constructor(sheets) { this.sheets = sheets && sheets.length ? sheets : [new Sheet("Sheet1")]; this.history = new History(); }
-    static fromJSON(o) { return new Workbook(((o && o.sheets) || []).map(s => Sheet.fromJSON(s))); }
+    constructor(sheets, Engine) {
+      this.sheets = sheets && sheets.length ? sheets : [new Sheet("Sheet1")]; this.history = new History();
+      this.engine = Engine ? new Engine(this) : null;
+      if (this.engine) this.engine.rebuild();
+    }
+    // Engine (optional): the formula engine's class; with it, formulas are calculated and kept up to date
+    static fromJSON(o, Engine) { return new Workbook(((o && o.sheets) || []).map(s => Sheet.fromJSON(s)), Engine); }
+    // call after sheets are added, renamed or removed: formulas that name a sheet must be read again
+    sheetsChanged() { if (this.engine) this.engine.rebuild(); }
     toJSON() { return { format: "hyadecalc", version: 1, sheets: this.sheets.map(s => s.toJSON()) }; }
     sheet(i) { return this.sheets[i]; }
     uniqueSheetName(base) {
@@ -165,11 +180,12 @@
       const sheet = this.sheets[sheetIndex], group = { cells: [], sizes: (extra && extra.sizes) || [] };
       for (const { r, c, cell } of edits) {
         const before = sheet.get(r, c), after = cell || null;
-        if (JSON.stringify(before) === JSON.stringify(after)) continue;
+        if (sameCell(before, after)) continue;
         group.cells.push({ sheet: sheetIndex, r, c, before: before && { ...before }, after: after && { ...after } });
         sheet.set(r, c, after && { ...after });
       }
       this.history.push(group);
+      if (this.engine && group.cells.length) this.engine.update(group.cells.map(ch => ({ sheet: ch.sheet, r: ch.r, c: ch.c })));
       return group;
     }
     resize(sheetIndex, axisName, index, size) {
@@ -183,11 +199,12 @@
     _apply(group, undo) {
       for (const ch of (undo ? [...group.cells].reverse() : group.cells)) this.sheets[ch.sheet].set(ch.r, ch.c, (undo ? ch.before : ch.after) && { ...(undo ? ch.before : ch.after) });
       for (const sz of group.sizes || []) this.sheets[sz.sheet][sz.axis].set(sz.index, undo ? sz.before : sz.after);
+      if (this.engine && group.cells.length) this.engine.update(group.cells.map(ch => ({ sheet: ch.sheet, r: ch.r, c: ch.c })));
       return group;
     }
     undo() { const g = this.history.undo(); return g ? this._apply(g, true) : null; }
     redo() { const g = this.history.redo(); return g ? this._apply(g, false) : null; }
   }
 
-  return { MAX_ROWS, MAX_COLS, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
+  return { MAX_ROWS, MAX_COLS, sameCell, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
 });

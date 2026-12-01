@@ -31,11 +31,13 @@
     if (!wb) return;
     const s = G.stats();
     stats.textContent = "";
-    if (s.count < 2) return;
+    const loop = wb.engine && wb.engine.circular > 0 ? "⚠ " + t("hc.stats.circular", "Circular reference") : "";
+    if (s.count < 2) { stats.textContent = loop; return; }
     const parts = [];
     if (s.nums) parts.push(`${t("hc.stats.avg", "Average")}: ${fmt(s.avg)}`);
     parts.push(`${t("hc.stats.count", "Count")}: ${fmt(s.count)}`);
     if (s.nums) parts.push(`${t("hc.stats.sum", "Sum")}: ${fmt(s.sum)}`);
+    if (loop) parts.unshift(loop);
     stats.textContent = parts.join("   ");
   }
   G.onSelection = (sel, anchor) => {
@@ -89,7 +91,7 @@
   function addSheet() {
     if (G.editing) G.commitEdit();
     wb.sheets.push(new M.Sheet(wb.uniqueSheetName(t("hc.sheet.default-name", "Sheet"))));
-    markDirty(); G.attach(wb, wb.sheets.length - 1); renderTabs(); G.onSelection(G.range(), G.active());
+    wb.sheetsChanged(); markDirty(); G.attach(wb, wb.sheets.length - 1); renderTabs(); G.onSelection(G.range(), G.active());
   }
   $("btn-add-sheet").addEventListener("click", addSheet);
   function tabMenu(at, i) {
@@ -118,7 +120,7 @@
       },
       buttons: [{ label: t("hc.common.cancel", "Cancel"), value: null }, { label: t("hc.common.ok", "OK"), primary: true, onClick: () => renameSheet.submit() }]
     });
-    if (next && next !== current) { wb.sheets[i].name = next; markDirty(); renderTabs(); }
+    if (next && next !== current) { wb.sheets[i].name = next; wb.sheetsChanged(); markDirty(); renderTabs(); G.invalidate(); }
     G.focus();
   }
   async function deleteSheet(i) {
@@ -126,7 +128,7 @@
     if (!await HC.confirm(t("hc.sheet.delete-title", "Delete this sheet?"), t("hc.sheet.delete-text", "“{name}” and everything in it will be deleted. This can't be undone.", { name: wb.sheets[i].name }), t("hc.sheet.delete", "Delete"), true)) { G.focus(); return; }
     wb.sheets.splice(i, 1);
     wb.history = new M.History();
-    markDirty(); G.attach(wb, Math.min(i, wb.sheets.length - 1)); renderTabs(); refreshHistory(); G.onSelection(G.range(), G.active());
+    wb.sheetsChanged(); markDirty(); G.attach(wb, Math.min(i, wb.sheets.length - 1)); renderTabs(); refreshHistory(); G.onSelection(G.range(), G.active());
   }
 
   // ------------------------------------------------------------------ opening a workbook

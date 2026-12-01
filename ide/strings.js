@@ -59,6 +59,7 @@ window.HyadeCalc.strings = {
     "hc.sheet.name-bad": "Da 1 a 31 caratteri, senza \\ / ? * [ ] :",
     "hc.sheet.delete-title": "Eliminare questo foglio?",
     "hc.sheet.delete-text": "«{name}» e tutto il suo contenuto verranno eliminati. Non si può annullare.",
+    "hc.stats.circular": "Riferimento circolare",
     "hc.stats.avg": "Media",
     "hc.stats.count": "Conteggio",
     "hc.stats.sum": "Somma",
