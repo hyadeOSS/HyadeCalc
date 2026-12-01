@@ -2,7 +2,7 @@
 // scrollbars, and an <input> that floats over the cell being edited.
 (function () {
   "use strict";
-  const HC = window.HyadeCalc, M = window.HyadeCalcModel;
+  const HC = window.HyadeCalc, M = window.HyadeCalcModel, E = window.HyadeCalcEngine;
   const { MAX_ROWS, MAX_COLS } = M;
   const HEAD_W = 52, HEAD_H = 24, PAD = 6, HANDLE = 4;
   const FONT = '12.5px Inter, "Segoe UI", system-ui, sans-serif';
@@ -12,6 +12,33 @@
   const ctx = canvas.getContext("2d");
 
   const G = HC.Grid = { wb: null, sheetIndex: 0, sel: null, editing: null, onChange: () => {}, onSelection: () => {}, onEditText: () => {} };
+  // ------------------------------------------------------------------ language: what you type and read vs what is stored
+  // A formula is stored in English; in Italian you type SOMMA(A1;1,5) and read it back that way.
+  const lang = () => HC.i18n.language === "it" ? "it" : "en";
+  G.lang = lang;
+  const decimal = () => lang() === "it" ? "," : ".";
+  G.cellText = cell => {
+    if (!cell) return "";
+    if (cell.f != null) { const local = lang() === "en" || !E ? cell.f : E.translate(cell.f, "en", lang()); return "=" + (local == null ? cell.f : local); }
+    return typeof cell.v === "number" ? M.editText(cell).replace(".", decimal()) : M.editText(cell);
+  };
+  // text typed by the user -> { cell } or { error }
+  G.inputToCell = text => {
+    if (text[0] === "=" && text.length > 1 && E) {
+      const en = lang() === "en" ? text.slice(1) : E.translate(text.slice(1), lang(), "en");
+      if (en === null) return { error: HC.t("hc.formula.unreadable", "This formula can't be read.") };
+      const c = E.compile(en);
+      if (!c.ok) return { error: HC.t("hc.formula.error", "Formula error: {message}", { message: c.message }) };
+      return { cell: { f: en } };
+    }
+    if (lang() === "it" && /^[+-]?(\d+,\d*|,\d+)(e[+-]?\d+)?%?$/i.test(text.trim())) text = text.trim().replace(",", ".");
+    return { cell: M.parseInput(text) };
+  };
+  const copyCell = (cell, dr, dc) => !cell ? null : cell.f != null && E ? { f: E.shiftFormula(cell.f, dr, dc) } : { ...cell };
+  G.editRefs = [];                                       // the references written in the formula being edited, to show them on the grid
+  G.pointMode = () => false; G.pointInsert = () => {};   // clicking a cell while writing a formula (see formula-ui.js)
+  const REF_COLORS = ["#4c8dff", "#ff8a4c", "#b48cff", "#3ddc97", "#ff5c9a", "#ffcf4c"];
+
   let colors = {}, dpr = 1, viewW = 0, viewH = 0, raf = 0, clip = null;
   let anchor = { r: 0, c: 0 }, focus = { r: 0, c: 0 };      // the selection runs from anchor to focus; anchor is the active cell
 
@@ -83,6 +110,17 @@
     if (cellsInView <= sh.cells.size) { for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) { const cell = sh.get(r, c); if (cell) visit(r, c, cell); } }
     else for (const [k, cell] of sh.cells) { const { r, c } = M.unkey(k); if (r >= r1 && r <= r2 && c >= c1 && c <= c2) visit(r, c, cell); }
 
+    // the references of the formula being edited, each in its own colour
+    if (G.editing && G.editRefs.length) {
+      ctx.lineWidth = 2;
+      G.editRefs.forEach((ref, i) => {
+        if (ref.sheet != null && ref.sheet.toLowerCase() !== sh.name.toLowerCase()) return;
+        const x1 = colX(ref.c1), y1 = rowY(ref.r1), x2 = colX(ref.c2 + 1), y2 = rowY(ref.r2 + 1), color = REF_COLORS[i % REF_COLORS.length];
+        ctx.fillStyle = color + "22"; ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+        ctx.strokeStyle = color; ctx.strokeRect(x1 + 1, y1 + 1, x2 - x1 - 2, y2 - y1 - 2);
+      });
+    }
+
     // selection border and active cell
     const bx = Math.max(sx1, HEAD_W - 2), by = Math.max(sy1, HEAD_H - 2);
     ctx.strokeStyle = colors.accent; ctx.lineWidth = 1.5;
@@ -115,7 +153,7 @@
   }
 
   function drawCell(sh, r, c, cell, lastCol) {
-    const text = M.display(cell);
+    const text = M.display(cell, decimal());
     if (text === "") return;
     const x = colX(c), y = rowY(r), w = colX(c + 1) - x, h = rowY(r + 1) - y;
     const isNum = typeof cell.v === "number", isBool = typeof cell.v === "boolean", isErr = !!cell.v && typeof cell.v === "object" && typeof cell.v.err === "string";
@@ -205,9 +243,14 @@
     if (event.button !== 0) return;
     const p = pointer(event);
     if (inScrollbar(p)) return;
-    if (G.editing) commitEdit(0, 0);
-    scroll.focus({ preventScroll: true });
     const h = hit(p);
+    if (G.editing && h.kind === "cell" && G.pointMode()) {                         // writing a formula: a click adds the cell to it
+      event.preventDefault(); drag = { kind: "point", from: { r: h.r, c: h.c } };
+      G.pointInsert(M.formatRef(h.r, h.c), false);
+      return;
+    }
+    if (G.editing && !commitEdit(0, 0)) { event.preventDefault(); return; }
+    scroll.focus({ preventScroll: true });
     if (h.kind === "col-edge") { drag = { kind: "resize-col", c: h.c, start: event.clientX, before: sheet().cols.size(h.c) }; event.preventDefault(); return; }
     if (h.kind === "row-edge") { drag = { kind: "resize-row", r: h.r, start: event.clientY, before: sheet().rows.size(h.r) }; event.preventDefault(); return; }
     if (h.kind === "corner") { setSelection({ r: 0, c: 0 }, { r: MAX_ROWS - 1, c: MAX_COLS - 1 }, true); return; }
@@ -232,6 +275,7 @@
     const dx = p.x < HEAD_W ? p.x - HEAD_W : p.x > viewW ? p.x - viewW : 0, dy = p.y < HEAD_H ? p.y - HEAD_H : p.y > viewH ? p.y - viewH : 0;
     if (dx || dy) { scroll.scrollLeft += dx / 2; scroll.scrollTop += dy / 2; }
     const c = sh.cols.indexAt(scroll.scrollLeft + clamp(p.x, HEAD_W, viewW - 1) - HEAD_W), r = sh.rows.indexAt(scroll.scrollTop + clamp(p.y, HEAD_H, viewH - 1) - HEAD_H);
+    if (drag.kind === "point") { const a = drag.from; G.pointInsert(M.formatRange({ r1: Math.min(a.r, r), c1: Math.min(a.c, c), r2: Math.max(a.r, r), c2: Math.max(a.c, c) }), true); return; }
     if (drag.kind === "cells") setSelection(anchor, { r, c }, true);
     else if (drag.kind === "cols") setSelection({ r: 0, c: drag.from }, { r: MAX_ROWS - 1, c }, true);
     else if (drag.kind === "rows") setSelection({ r: drag.from, c: 0 }, { r, c: MAX_COLS - 1 }, true);
@@ -239,6 +283,7 @@
   window.addEventListener("mouseup", () => {
     if (!drag) return;
     const d = drag; drag = null;
+    if (d.kind === "point") { editor.focus(); return; }
     const sh = sheet();
     if (d.kind === "resize-col" && sh.cols.size(d.c) !== d.before) { G.wb.history.push({ cells: [], sizes: [{ sheet: G.sheetIndex, axis: "cols", index: d.c, before: d.before, after: sh.cols.size(d.c) }] }); G.onChange(); }
     if (d.kind === "resize-row" && sh.rows.size(d.r) !== d.before) { G.wb.history.push({ cells: [], sizes: [{ sheet: G.sheetIndex, axis: "rows", index: d.r, before: d.before, after: sh.rows.size(d.r) }] }); G.onChange(); }
@@ -275,7 +320,7 @@
     if (!G.wb || G.editing) return;
     const { r, c } = anchor;
     reveal(r, c);
-    G.editing = { r, c, mode, original: M.editText(sheet().get(r, c)) };
+    G.editing = { r, c, mode, original: G.cellText(sheet().get(r, c)) };
     editor.value = initial != null ? initial : G.editing.original;
     editor.classList.remove("hidden");
     placeEditor();
@@ -284,23 +329,46 @@
     G.onEditText(editor.value, true);
   }
   G.startEdit = startEdit;
+  // returns false when the formula can't be read: the editor stays open with the reason
   function commitEdit(dr, dc) {
-    if (!G.editing) return;
+    if (!G.editing) return true;
     const { r, c, original } = G.editing, text = editor.value;
-    G.editing = null; editor.classList.add("hidden"); editor.value = "";
-    if (text !== original) { G.wb.edit(G.sheetIndex, [{ r, c, cell: M.parseInput(text) }]); G.onChange(); }
+    let cell = null;
+    if (text !== original) {
+      const parsed = G.inputToCell(text);
+      if (parsed.error) { G.showEditError(parsed.error); editor.focus(); return false; }
+      cell = parsed.cell;
+    }
+    G.editing = null; editor.classList.add("hidden"); editor.value = ""; G.editRefs = []; G.showEditError(null); G.hideSuggestions && G.hideSuggestions();
+    if (text !== original) { G.wb.edit(G.sheetIndex, [{ r, c, cell }]); G.onChange(); }
     scroll.focus({ preventScroll: true });
     if (dr || dc) move(dr, dc, false); else { invalidate(); G.onSelection(G.sel, anchor); }
+    return true;
   }
   function cancelEdit() {
     if (!G.editing) return;
-    G.editing = null; editor.classList.add("hidden"); editor.value = "";
+    G.editing = null; editor.classList.add("hidden"); editor.value = ""; G.editRefs = []; G.showEditError(null); G.hideSuggestions && G.hideSuggestions();
     scroll.focus({ preventScroll: true }); invalidate(); G.onSelection(G.sel, anchor); G.onEditText(null, false);
   }
   G.commitEdit = () => commitEdit(0, 0);
   // the formula bar edits the active cell through these
-  G.setCellText = text => { const { r, c } = anchor; if (text !== M.editText(sheet().get(r, c))) { G.wb.edit(G.sheetIndex, [{ r, c, cell: M.parseInput(text) }]); G.onChange(); } invalidate(); G.onSelection(G.sel, anchor); };
-  editor.addEventListener("input", () => { placeEditor(); G.onEditText(editor.value, true); });
+  G.setCellText = text => {
+    const { r, c } = anchor;
+    if (text !== G.cellText(sheet().get(r, c))) {
+      const parsed = G.inputToCell(text);
+      if (parsed.error) { HC.toast("error", parsed.error); return false; }
+      G.wb.edit(G.sheetIndex, [{ r, c, cell: parsed.cell }]); G.onChange();
+    }
+    invalidate(); G.onSelection(G.sel, anchor); return true;
+  };
+  // a small red note under the editor
+  const note = document.createElement("div"); note.className = "edit-error hidden"; wrap.appendChild(note);
+  G.showEditError = message => {
+    if (!message) { note.classList.add("hidden"); return; }
+    note.textContent = message; note.classList.remove("hidden");
+    note.style.left = editor.style.left; note.style.top = (parseFloat(editor.style.top) + parseFloat(editor.style.height) + 6) + "px";
+  };
+  editor.addEventListener("input", () => { placeEditor(); G.showEditError(null); G.onEditText(editor.value, true); });
   editor.addEventListener("keydown", event => {
     if (event.key === "Enter") { event.preventDefault(); commitEdit(event.shiftKey ? -1 : 1, 0); }
     else if (event.key === "Tab") { event.preventDefault(); commitEdit(0, event.shiftKey ? -1 : 1); }
@@ -323,8 +391,8 @@
   // Ctrl+D / Ctrl+R: copy the first row / column of the selection over the rest
   function fill(down) {
     const sh = sheet(), s = rect(), edits = [];
-    if (down) { for (let c = s.c1; c <= s.c2; c++) { const src = sh.get(s.r1, c); for (let r = s.r1 + 1; r <= s.r2; r++) edits.push({ r, c, cell: src && { ...src } }); } }
-    else { for (let r = s.r1; r <= s.r2; r++) { const src = sh.get(r, s.c1); for (let c = s.c1 + 1; c <= s.c2; c++) edits.push({ r, c, cell: src && { ...src } }); } }
+    if (down) { for (let c = s.c1; c <= s.c2; c++) { const src = sh.get(s.r1, c); for (let r = s.r1 + 1; r <= s.r2; r++) edits.push({ r, c, cell: copyCell(src, r - s.r1, 0) }); } }
+    else { for (let r = s.r1; r <= s.r2; r++) { const src = sh.get(r, s.c1); for (let c = s.c1 + 1; c <= s.c2; c++) edits.push({ r, c, cell: copyCell(src, 0, c - s.c1) }); } }
     if (edits.length) { G.wb.edit(G.sheetIndex, edits); G.onChange(); invalidate(); G.onSelection(G.sel, anchor); }
   }
 
@@ -336,7 +404,7 @@
     const rEnd = Math.min(s.r2, (sh.usedRange() || { r2: s.r1 }).r2), cEnd = Math.min(s.c2, (sh.usedRange() || { c2: s.c1 }).c2);
     for (let r = s.r1; r <= Math.max(rEnd, s.r1); r++) {
       const row = [], crow = [];
-      for (let c = s.c1; c <= Math.max(cEnd, s.c1); c++) { const cell = sh.get(r, c); crow.push(cell && { ...cell }); row.push(quote(M.editText(cell))); }
+      for (let c = s.c1; c <= Math.max(cEnd, s.c1); c++) { const cell = sh.get(r, c); crow.push(cell && { ...cell }); row.push(quote(G.cellText(cell))); }
       lines.push(row.join("\t")); cells.push(crow);
     }
     return { text: lines.join("\n"), cells };
@@ -361,9 +429,9 @@
   document.addEventListener("paste", event => { if (!canHandleClipboard(event)) return; doPaste(event); });
   const canHandleClipboard = event => HC.screen === "sheet" && G.wb && !G.editing && !(event.target && /^(INPUT|TEXTAREA)$/.test(event.target.tagName)) && !document.querySelector(".scrim");
   function doCopy(event, cut) {
-    const { text, cells } = toTSV(rect());
+    const s = rect(), { text, cells } = toTSV(s);
     event.clipboardData.setData("text/plain", text); event.preventDefault();
-    clip = { text, cells };
+    clip = { text, cells, r: s.r1, c: s.c1, cut };
     if (cut) clearSelection();
   }
   function doPaste(event) {
@@ -371,9 +439,12 @@
     if (text == null) return;
     event.preventDefault();
     const edits = [], s = rect();
-    let grid;
-    if (clip && clip.text === text) grid = clip.cells;
-    else grid = parseTSV(text).map(row => row.map(field => M.parseInput(field)));
+    let grid, internal = !!(clip && clip.text === text);
+    if (internal) grid = clip.cells;
+    else {
+      grid = [];
+      for (const row of parseTSV(text)) { const out = []; for (const field of row) { const parsed = field === "" ? { cell: null } : G.inputToCell(field); out.push(parsed.error ? { v: field } : parsed.cell); } grid.push(out); }
+    }
     const rows = grid.length, cols = Math.max(...grid.map(row => row.length));
     // pasting one value over a bigger selection fills it
     const fillR = rows === 1 && cols === 1 ? s.r2 - s.r1 + 1 : rows, fillC = rows === 1 && cols === 1 ? s.c2 - s.c1 + 1 : cols;
@@ -381,7 +452,8 @@
       const r = s.r1 + dr, c = s.c1 + dc;
       if (r >= MAX_ROWS || c >= MAX_COLS) continue;
       const src = grid[dr % rows][dc % cols];
-      edits.push({ r, c, cell: src ? { ...src } : null });
+      // copied formulas move their references along; cut ones keep them (the cells moved, the formulas didn't)
+      edits.push({ r, c, cell: internal && !clip.cut ? copyCell(src, r - (clip.r + dr % rows), c - (clip.c + dc % cols)) : src ? { ...src } : null });
     }
     G.wb.edit(G.sheetIndex, edits); G.onChange();
     setSelection({ r: s.r1, c: s.c1 }, { r: Math.min(MAX_ROWS - 1, s.r1 + fillR - 1), c: Math.min(MAX_COLS - 1, s.c1 + fillC - 1) });

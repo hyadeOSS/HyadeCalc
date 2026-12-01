@@ -44,13 +44,13 @@
     if (!wb) return;
     const single = sel.r1 === sel.r2 && sel.c1 === sel.c2;
     if (document.activeElement !== nameBox) nameBox.value = single ? M.formatRef(anchor.r, anchor.c) : M.formatRange(sel);
-    if (!G.editing && !barEditing) fx.value = M.editText(wb.sheet(G.sheetIndex).get(anchor.r, anchor.c));
+    if (!G.editing && !barEditing) fx.value = G.cellText(wb.sheet(G.sheetIndex).get(anchor.r, anchor.c));
     refreshStats();
   };
   G.onChange = () => { markDirty(); refreshHistory(); refreshStats(); };
   G.onEditText = (text, editing) => {
     if (editing) fx.value = text;
-    else { const a = G.active(); fx.value = M.editText(wb.sheet(G.sheetIndex).get(a.r, a.c)); }
+    else { const a = G.active(); fx.value = G.cellText(wb.sheet(G.sheetIndex).get(a.r, a.c)); }
   };
 
   nameBox.addEventListener("focus", () => nameBox.select());
@@ -68,8 +68,8 @@
   fx.addEventListener("focus", () => { barEditing = true; });
   fx.addEventListener("blur", () => { barEditing = false; });
   fx.addEventListener("keydown", event => {
-    if (event.key === "Enter") { event.preventDefault(); G.setCellText(fx.value); G.focus(); }
-    else if (event.key === "Escape") { event.preventDefault(); const a = G.active(); fx.value = M.editText(wb.sheet(G.sheetIndex).get(a.r, a.c)); G.focus(); }
+    if (event.key === "Enter") { event.preventDefault(); if (G.setCellText(fx.value)) G.focus(); }
+    else if (event.key === "Escape") { event.preventDefault(); const a = G.active(); fx.value = G.cellText(wb.sheet(G.sheetIndex).get(a.r, a.c)); G.focus(); }
   });
   $("btn-undo").addEventListener("click", () => { G.undo(); G.focus(); });
   $("btn-redo").addEventListener("click", () => { G.redo(); G.focus(); });

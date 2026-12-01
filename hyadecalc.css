@@ -178,6 +178,12 @@ input, textarea, select { border: 0; }
 #grid-spacer { width: 1px; height: 1px; }
 #grid-canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
 .cell-editor { position: absolute; z-index: 5; margin: 0; padding: 0 5px; border-radius: 0; background: var(--g-bg); color: var(--g-text); font: 12.5px Inter, "Segoe UI", system-ui, sans-serif; box-shadow: 0 0 0 2px var(--accent), 0 6px 22px -6px rgba(0, 0, 0, 0.5); user-select: text; }
+.suggest { position: absolute; z-index: 6; min-width: 230px; max-height: 270px; overflow: auto; padding: 4px; border-radius: 10px; background: var(--menu); box-shadow: 0 0 0 1px rgba(var(--ink), 0.1), 0 14px 40px -10px rgba(0, 0, 0, 0.5); font: 12.5px var(--mono); }
+.suggest-item { display: flex; justify-content: space-between; gap: 18px; padding: 5px 9px; border-radius: 6px; cursor: pointer; color: var(--text-2); }
+.suggest-item b { color: var(--accent); font-weight: 600; }
+.suggest-item.on, .suggest-item:hover { background: var(--accent-soft); color: var(--text); }
+.suggest-hint { color: var(--text-3); }
+.edit-error { position: absolute; z-index: 6; max-width: 420px; padding: 6px 11px; border-radius: 8px; background: #d6323b; color: #fff; font-size: 12px; box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.5); pointer-events: none; }
 .tabs-bar { display: flex; align-items: center; gap: 6px; padding: 5px 10px; box-shadow: 0 -1px 0 var(--line); min-height: 38px; }
 .sheet-tabs { display: flex; gap: 2px; overflow-x: auto; }
 .sheet-tab { height: 28px; padding: 0 14px; border-radius: 8px; color: var(--text-2); white-space: nowrap; transition: background 0.15s, color 0.15s; }

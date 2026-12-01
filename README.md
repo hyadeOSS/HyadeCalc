@@ -8,8 +8,8 @@ It is built step by step, one screen at a time.
 | --- | --- | --- |
 | 1 | Splash, welcome screen, workbooks in `~/HyadeCalc` (new, open, rename, trash), EN + IT | done |
 | 2 | The grid: canvas, selection, editing, undo/redo, clipboard, sheets, autosave | done |
-| 3 | Formula engine | next |
-| 4 | Formatting, number formats, several sheets | |
+| 3 | Formula engine: 155 functions (English and Italian), dependency graph, suggestions | done |
+| 4 | Formatting, number formats (and TEXT), frozen panes | next |
 | 5 | `.xlsx` and `.csv`, printing and PDF | |
 | 6 | Sort, filter, validation, conditional formatting, tables, pivots | |
 | 7 | Charts and sparklines | |
@@ -24,11 +24,13 @@ A hyadeOS that serves the Store's trusted apps on the system's origin (HyadeCalc
 - `ide/window.js`: the window on the desktop (splash without a frame, welcome, then the big sheet window).
 - `ide/core.js`: DOM helper, storage, server calls, toasts, menus, dialogs, translations.
 - `ide/strings.js`: HyadeCalc's own translations (English is the text in the code).
+- `engine/*.js`: the formula engine (lexer, parser, evaluator, dependency graph, functions by family in `engine/functions/`, English/Italian names, reference shifting). Pure, tested in Node.
+- `ide/formula-ui.js`: suggestions, coloured references, pointing and F4 while writing a formula.
 - `ide/model.js`: the workbook model (sparse cells, row and column sizes, undo history), pure and tested.
 - `ide/grid.js`, `ide/sheet.js`: the canvas grid and its editing, and the screen around it (bars, tabs, autosave).
 - `ide/files.js`, `ide/home.js`, `ide/app.js`: workbooks on disk, the welcome screen, the start.
 - `dev/server.js`: a stand-in for hyadeOS for development: `node dev/server.js [port] [hyadeOS folder]`.
-- `test/model.test.js`: unit tests (`node test/model.test.js`); `test/*.e2e.js`: browser checks against the stand-in, each on a fresh `dev/server.js`.
+- `test/model.test.js`, `test/engine.test.js`, `test/graph.test.js`: unit tests (`node test/<name>.test.js`); `test/*.e2e.js`: browser checks against the stand-in, each on a fresh `dev/server.js`.
 
 ### Workbook file
 

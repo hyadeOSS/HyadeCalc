@@ -100,14 +100,14 @@
   // The text of a cell as it is edited: formulas get their "=" back.
   const editText = cell => !cell ? "" : cell.f != null ? "=" + cell.f : typeof cell.v === "boolean" ? (cell.v ? "TRUE" : "FALSE") : cell.v == null ? "" : String(cell.v);
   // What the grid shows. Step 3's engine fills cell.v for formulas; until then the formula is shown as typed.
-  function display(cell) {
+  function display(cell, decimal) {
     if (!cell) return "";
     if (cell.f != null && cell.v === undefined) return "=" + cell.f;
     const v = cell.v;
     if (v == null) return "";
     if (typeof v === "object" && typeof v.err === "string") return v.err;
     if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
-    if (typeof v === "number") return Number.isFinite(v) ? String(Math.round(v * 1e12) / 1e12) : "#NUM!";
+    if (typeof v === "number") { if (!Number.isFinite(v)) return "#NUM!"; const t = String(Math.round(v * 1e12) / 1e12); return decimal && decimal !== "." ? t.replace(".", decimal) : t; }
     return String(v);
   }
 

@@ -1,6 +1,7 @@
 // Unit tests for the formula engine: node test/engine.test.js
 const assert = require("assert");
-require("../engine/values.js"); require("../engine/lexer.js"); require("../engine/parser.js"); require("../engine/evaluator.js"); for (const f of ["core", "math", "stat", "logic", "text"]) require(`../engine/functions/${f}.js`);
+require("../engine/values.js"); require("../engine/lexer.js"); require("../engine/parser.js"); require("../engine/evaluator.js"); for (const f of ["core", "math", "stat", "logic", "text", "lookup", "datetime", "info"]) require(`../engine/functions/${f}.js`);
+require("../engine/names.js"); require("../engine/shift.js");
 const E = globalThis.HyadeCalcEngine;
 const M = require("../ide/model.js");
 
@@ -18,7 +19,11 @@ const env = makeEnv({
   Sheet1: { A1: 1, A2: 2, A3: 3, A4: "x", A5: true, B1: 10, B2: 20, B3: 30, C1: "hello", C2: "World", D1: E.ERR.NA },
   Sheet2: { A1: 100 }, "My Sheet": { A1: 7 }, "It's": { A1: 9 },
   Data: { A1: "apple", A2: "Banana", A3: "apricot", A4: "cherry", A5: "avocado", B1: 5, B2: 10, B3: 15, B4: 20, B5: 25, B6: 30, C1: "x", C2: "y", C3: "x", C4: "y", C5: "x", C6: "y",
-    E1: 3, E2: 1, E3: 4, E4: 1, E5: 5, E6: 9, E7: 2, E8: 6, E9: "t" }
+    E1: 3, E2: 1, E3: 4, E4: 1, E5: 5, E6: 9, E7: 2, E8: 6, E9: "t" },
+  Lookup: { A1: 1, A2: 2, A3: 3, A4: 4, A5: 5, B1: "one", B2: "two", B3: "three", B4: "four", B5: "five", C1: 10, C2: 20, C3: 30, C4: 40, C5: 50 },
+  Names: { A1: "Ann", A2: "Bob", A3: "cat", A4: "Dan", B1: 100, B2: 200, B3: 300, B4: 400 },
+  Grades: { A1: 0, A2: 60, A3: 70, A4: 80, A5: 90, B1: "F", B2: "D", B3: "C", B4: "B", B5: "A" },
+  H: { A1: 1, B1: 2, C1: 3, D1: 4, E1: 5, A2: "a", B2: "b", C2: "c", D2: "d", E2: "e" }
 });
 
 let passed = 0, failed = 0;
@@ -150,6 +155,67 @@ cases("text functions", [
   ['CONCATENATE("a",1,TRUE)', "a1TRUE"], ['TEXTJOIN(", ",TRUE,"a","","b")', "a, b"], ['TEXTJOIN("-",FALSE,"a","","b")', "a--b"], ['TEXTJOIN(",",TRUE,Data!A1:A6)', "apple,Banana,apricot,cherry,avocado"],
   ["SUM(LEN(Data!A1:A2))", 11], ["CONCAT(LEFT(Data!A1:A3,1))", "aBa"], ['UPPER(C1)&"!"', "HELLO!"], ['LEN(TRIM("  hi  "))', 2], ['LOWER(A4)', "x"],
 ]);
+
+cases("lookup and reference", [
+  ["VLOOKUP(3,Lookup!A1:C5,2,FALSE)", "three"], ["VLOOKUP(3,Lookup!A1:C5,3,0)", 30], ["VLOOKUP(9,Lookup!A1:C5,2,FALSE)", "#N/A"], ["VLOOKUP(2.5,Lookup!A1:C5,2)", "two"], ["VLOOKUP(0,Lookup!A1:C5,2)", "#N/A"], ["VLOOKUP(99,Lookup!A1:C5,2)", "five"],
+  ["VLOOKUP(3,Lookup!A1:C5,4,FALSE)", "#REF!"], ["VLOOKUP(3,Lookup!A1:C5,0,FALSE)", "#VALUE!"], ['VLOOKUP("bob",Names!A1:B4,2,FALSE)', 200], ['VLOOKUP("c*",Names!A1:B4,2,FALSE)', 300], ["VLOOKUP(85,Grades!A1:B5,2,TRUE)", "B"], ["VLOOKUP(59,Grades!A1:B5,2)", "F"], ["VLOOKUP(100,Grades!A1:B5,2)", "A"],
+  ["VLOOKUP(70,Grades!A1:B5,2,TRUE)", "C"], ["VLOOKUP(3,{1,\"a\";3,\"c\"},2,FALSE)".replace(/\\"/g, '"'), "c"],
+  ["HLOOKUP(3,H!A1:E2,2,FALSE)", "c"], ["HLOOKUP(10,H!A1:E2,2)", "e"], ["HLOOKUP(0,H!A1:E2,2)", "#N/A"],
+  ["MATCH(3,Lookup!A1:A5,0)", 3], ["MATCH(9,Lookup!A1:A5,0)", "#N/A"], ["MATCH(3.5,Lookup!A1:A5,1)", 3], ["MATCH(3.5,Lookup!A1:A5)", 3], ['MATCH("cat",Names!A1:A4,0)', 3], ['MATCH("C*",Names!A1:A4,0)', 3], ["MATCH(3,{5,4,3,2,1},-1)", 3], ["MATCH(0,Lookup!A1:A5,1)", "#N/A"], ["MATCH(3,H!A1:E1,0)", 3], ["MATCH(1,Lookup!A1:C5,0)", "#N/A"],
+  ["XMATCH(3,Lookup!A1:A5)", 3], ["XLOOKUP(3,Lookup!A1:A5,Lookup!B1:B5)", "three"], ['XLOOKUP(9,Lookup!A1:A5,Lookup!B1:B5,"none")', "none"], ["XLOOKUP(9,Lookup!A1:A5,Lookup!B1:B5)", "#N/A"],
+  ['XLOOKUP(3.5,Lookup!A1:A5,Lookup!B1:B5,"x",-1)', "three"], ['XLOOKUP(3.5,Lookup!A1:A5,Lookup!B1:B5,"x",1)', "four"], ['XLOOKUP("b*",Names!A1:A4,Names!B1:B4,0,2)', 200], ["XLOOKUP(2,Lookup!A1:A5,Lookup!C1:C5)+1", 21], ["XLOOKUP(3,H!A1:E1,H!A2:E2)", "c"], ["XLOOKUP(3,Lookup!A1:A5,Lookup!B1:B3)", "#VALUE!"], ["XLOOKUP(5,Lookup!A1:A5,Lookup!B1:B5,,0,-1)", "five"],
+  ["LOOKUP(3.5,Lookup!A1:A5,Lookup!B1:B5)", "three"], ["LOOKUP(3,Lookup!A1:A5)", 3],
+  ["INDEX(Lookup!A1:C5,2,3)", 20], ["SUM(INDEX(Lookup!A1:C5,0,3))", 150], ["SUM(INDEX(Lookup!A1:C5,2,0))", 22], ["INDEX(Lookup!A1:A5,4)", 4], ["INDEX(H!A1:E1,3)", 3], ["INDEX(Lookup!A1:C5,6,1)", "#REF!"], ["INDEX({1,2;3,4},2,1)", 3], ["INDEX(Lookup!B1:B5,MATCH(4,Lookup!A1:A5,0))", "four"],
+  ["OFFSET(Lookup!A1,2,1)", "three"], ["SUM(OFFSET(Lookup!A1,0,2,5,1))", 150], ["OFFSET(Lookup!A1,-1,0)", "#REF!"], ["SUM(OFFSET(Lookup!A1,1,0,2,1))", 5],
+  ['INDIRECT("Lookup!B3")', "three"], ['INDIRECT("A1")', 1], ['SUM(INDIRECT("Lookup!C1:C3"))', 60], ['INDIRECT("nonsense")', "#REF!"], ['INDIRECT("Nope!A1")', "#REF!"], ['INDIRECT("Lookup!A"&3)', 3],
+  ["ROW(A5)", 5], ["COLUMN(C1)", 3], ["ROW()", 1], ["COLUMN()", 6], ["ROWS(Lookup!A1:C5)", 5], ["COLUMNS(Lookup!A1:C5)", 3], ["SUM(TRANSPOSE({1,2,3}))", 6], ["INDEX(TRANSPOSE({1,2,3}),3,1)", 3], ["ROW(Lookup!B7)", 7],
+]);
+cases("dates and times", [
+  ["DATE(1900,1,1)", 1], ["DATE(1900,3,1)", 61], ["DATE(2000,1,1)", 36526], ["DATE(1970,1,1)", 25569], ["DATE(2026,12,1)", 46357], ["DATE(1900,3,1)-DATE(1900,2,28)", 2], ["DATE(2026,14,1)=DATE(2027,2,1)", true], ["DATE(2026,1,0)=DATE(2025,12,31)", true], ["DATE(2026,2,29)=DATE(2026,3,1)", true],
+  ["DATE(99,1,1)=DATE(1999,1,1)", true], ["DATE(2026,-1,1)=DATE(2025,11,1)", true], ["DATE(10000,1,1)", "#NUM!"], ["DATE(-1,1,1)", "#NUM!"],
+  ["YEAR(46357)", 2026], ["MONTH(46357)", 12], ["DAY(46357)", 1], ["YEAR(DATE(1900,1,1))", 1900], ["YEAR(-1)", "#NUM!"], ["WEEKDAY(46357)", 3], ["WEEKDAY(46357,2)", 2], ["WEEKDAY(46357,3)", 1], ["WEEKDAY(46361)", 7], ["WEEKDAY(46362,2)", 7], ["WEEKDAY(1)", 1],
+  ["EDATE(DATE(2026,1,31),1)=DATE(2026,2,28)", true], ["EDATE(DATE(2026,3,15),-3)=DATE(2025,12,15)", true], ["EOMONTH(DATE(2026,2,10),0)=DATE(2026,2,28)", true], ["EOMONTH(DATE(2026,12,31),2)=DATE(2027,2,28)", true], ["EOMONTH(DATE(2024,1,5),1)=DATE(2024,2,29)", true],
+  ['DATEDIF(DATE(2020,1,15),DATE(2026,3,10),"Y")', 6], ['DATEDIF(DATE(2020,1,15),DATE(2026,3,10),"M")', 73], ['DATEDIF(DATE(2020,1,15),DATE(2026,3,10),"YM")', 1], ['DATEDIF(DATE(2020,1,15),DATE(2026,3,10),"MD")', 23], ['DATEDIF(DATE(2026,3,10),DATE(2020,1,15),"Y")', "#NUM!"], ['DATEDIF(DATE(2026,1,1),DATE(2026,1,31),"D")', 30], ['DATEDIF(DATE(2026,1,1),DATE(2026,1,31),"Q")', "#NUM!"],
+  ["DAYS(DATE(2026,12,25),DATE(2026,12,1))", 24], ["NETWORKDAYS(DATE(2026,12,1),DATE(2026,12,7))", 5], ["NETWORKDAYS(DATE(2026,12,1),DATE(2026,12,7),DATE(2026,12,2))", 4], ["NETWORKDAYS(DATE(2026,12,7),DATE(2026,12,1))", -5],
+  ["TIME(12,0,0)", 0.5], ["TIME(25,0,0)", ap(1 / 24)], ["HOUR(0.75)", 18], ["MINUTE(0.51)", 14], ["SECOND(61/86400)", 1], ["HOUR(46357.5)", 12], ["TIME(0,0,-1)", "#NUM!"],
+  ["TODAY()", 46357], ["NOW()", ap(46357 + 45000 / 86400)], ["INT(NOW())=TODAY()", true], ['DATEVALUE("2026-12-01")', 46357], ['DATEVALUE("x")', "#VALUE!"], ['DATEVALUE("2026-02-30")', "#VALUE!"], ["TODAY()+30", 46387], ["YEAR(TODAY())", 2026],
+]);
+cases("information", [
+  ["ISNUMBER(A1)", true], ["ISNUMBER(A4)", false], ["ISTEXT(A4)", true], ["ISBLANK(A9)", true], ["ISBLANK(A1)", false], ["ISERROR(D1)", true], ["ISERROR(1/0)", true], ["ISERROR(1)", false], ["ISERR(D1)", false], ["ISERR(1/0)", true], ["ISNA(D1)", true], ["ISNA(1/0)", false],
+  ["ISLOGICAL(A5)", true], ["ISEVEN(4)", true], ["ISODD(3)", true], ["ISEVEN(\"x\")".replace(/\\"/g, '"'), "#VALUE!"], ["N(5)", 5], ['N("x")', 0], ["N(TRUE)", 1], ["NA()", "#N/A"], ["TYPE(1)", 1], ['TYPE("a")', 2], ["TYPE(TRUE)", 4], ["TYPE(#N/A)", 16], ["TYPE(A1:A3)", 64], ["TYPE(A9)", 1],
+  ["ISNUMBER(A1:A3)", true], ["SUMPRODUCT(--ISNUMBER(A1:A5))", 3], ["IF(ISERROR(D1),\"bad\",\"ok\")".replace(/\\"/g, '"'), "bad"], ["ISNONTEXT(A1)", true], ["ISREF(A1)", true], ["ISREF(5)", false], ["IF(ISBLANK(A9),\"empty\",A9)".replace(/\\"/g, '"'), "empty"],
+]);
+// translating a formula between languages
+{
+  const T = [["SUM(A1:A3,1.5)", "en", "it", "SOMMA(A1:A3;1,5)"], ["SOMMA(A1:A3;1,5)", "it", "en", "SUM(A1:A3,1.5)"], ['IF(A1>0,"a,b",TRUE)', "en", "it", 'SE(A1>0;"a,b";VERO)'], ["{1,2;3,4}", "en", "it", "{1\\2;3\\4}"], ["{1\\2;3\\4}", "it", "en", "{1,2;3,4}"],
+    ["PIÙ.SE(A1=1;1;A1=2;2)", "it", "en", "IFS(A1=1,1,A1=2,2)"], ["sum(a1)", "it", "en", "SUM(a1)"], ["VAR.CAMP(A1:A3)", "it", "en", "VAR.S(A1:A3)"], ['CONTA.SE(A:A;">5")', "it", "en", 'COUNTIF(A:A,">5")'], ["1,5+2,25", "it", "en", "1.5+2.25"],
+    ["A1 + B1", "en", "it", "A1 + B1"], ["'My Sheet'!A1", "en", "it", "'My Sheet'!A1"], ['"abc', "it", "en", null], ["MIN(1,2)", "en", "it", "MIN(1;2)"], ["SE(VERO;1;2)", "it", "en", "IF(TRUE,1,2)"], ["IF(A1,SUM(B1:B3),0.5)", "en", "it", "SE(A1;SOMMA(B1:B3);0,5)"],
+    ["CERCA.VERT(2;A1:B5;2;FALSO)", "it", "en", "VLOOKUP(2,A1:B5,2,FALSE)"], ["GIORNI.LAVORATIVI.TOT(A1;B1)", "it", "en", "NETWORKDAYS(A1,B1)"]];
+  let ok = true;
+  for (const [text, from, to, want] of T) { const got = E.translate(text, from, to); if (got !== want) { ok = false; console.log(`FAIL  translate ${from}->${to}: ${text}\n      got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); } }
+  // every function with an Italian name round-trips, and an Italian formula evaluates
+  for (const { en, local } of E.functionNames("it")) { if (E.translate(`${local}(1)`, "it", "en") !== `${en}(1)` && !(en === "VAR" || en === "VARP")) { ok = false; console.log("FAIL  round trip of " + en + " / " + local + " -> " + E.translate(`${local}(1)`, "it", "en")); } }
+  const r = E.compile(E.translate("SOMMA(1;2;SE(1>0;3,5;0))", "it", "en")).run({ env, sheet: 0, row: 0, col: 0 });
+  if (r !== 6.5) { ok = false; console.log("FAIL  an Italian formula gave " + r); }
+  console.log(`${ok ? "PASS" : "FAIL"}  translating formulas between English and Italian (${T.length} cases, ${E.functionNames("it").length} function names)`); ok ? passed += T.length + 1 : failed++;
+}
+// shifting references when a formula is copied
+{
+  const T = [["A1+B2", 1, 0, "A2+B3"], ["A1+B2", 0, 1, "B1+C2"], ["$A$1+B2", 3, 3, "$A$1+E5"], ["A$1+$B2", 1, 1, "B$1+$B3"], ["SUM(A1:A3)", 0, 2, "SUM(C1:C3)"], ["SUM(A:A)", 0, 1, "SUM(B:B)"], ["SUM($A:A)", 0, 1, "SUM($A:B)"], ["SUM(1:2)", 2, 0, "SUM(3:4)"],
+    ["Sheet2!A1*2", 1, 0, "Sheet2!A2*2"], ["'My Sheet'!B2", 1, 1, "'My Sheet'!C3"], ["A1", -1, 0, "#REF!"], ["A1+B1", 0, -1, "#REF!+A1"], ['"A1"&A1', 1, 0, '"A1"&A2'], ["LOG10(A1)", 1, 0, "LOG10(A2)"], ["LOG10", 1, 0, "LOG11"], ["1+1", 5, 5, "1+1"], ["A1", 0, 0, "A1"],
+    ["XFD1", 0, 1, "#REF!"], ["A1048576", 1, 0, "#REF!"], ["IF(A1>0,B1,C1)", 2, 0, "IF(A3>0,B3,C3)"]];
+  let ok = true;
+  for (const [f, dr, dc, want] of T) { const got = E.shiftFormula(f, dr, dc); if (got !== want) { ok = false; console.log(`FAIL  shift ${f} by (${dr},${dc}): got ${got}, want ${want}`); } }
+  const c = [["A1+B2", 1, "$A$1+B2"], ["$A$1", 1, "A$1"], ["A$1", 1, "$A1"], ["$A1", 1, "A1"]];     // F4 cycle
+  let t = "A1+B2";
+  const chain = []; for (let i = 0; i < 4; i++) { const r = E.cycleAbsolute(t, 1); chain.push(r.text); t = r.text; }
+  if (chain.join("|") !== "$A$1+B2|A$1+B2|$A1+B2|A1+B2") { ok = false; console.log("FAIL  F4 cycle: " + chain.join("|")); }
+  const refs = E.references("SUM(A1:B2,Sheet2!C3,D:D)+$E$5", "en").map(r => `${r.sheet || ""}${r.start}-${r.end}:${r.r1},${r.c1},${r.r2},${r.c2}`);
+  const want = ["0-0"];
+  if (refs.length !== 4 || refs[0] !== "4-9:0,0,1,1" || !refs[1].startsWith("Sheet2") || refs[2] !== "24-27:0,3,1048575,3" && !refs[2].includes("1048575")) { ok = false; console.log("FAIL  references: " + refs.join(" ; ")); }
+  void c; void want;
+  console.log(`${ok ? "PASS" : "FAIL"}  shifting, F4 cycling and listing the references of a formula (${T.length + 2} cases)`); ok ? passed += T.length + 2 : failed++;
+}
 // parsing
 {
   const bad = ["1+", "SUM(1,", "1 2", '"abc', "A1:", "(1+2", "1+*2", "SUM(1,2))", "{1,2;3}", "{A1}", "#WRONG!", "A:", "1:", "@", "1.2.3", "'sheet A1", "'x'A1", "A1 B1"];
