@@ -111,18 +111,49 @@
     return String(v);
   }
 
+  // ------------------------------------------------------------------ styles
+  // A style is a small object: { b, i, u, st (bold, italic, underline, strike), f (font), z (size in pt), c (text colour),
+  // fl (fill), al (l|c|r), va (t|m|b), w (wrap), ind (indent), nf (number format code), bd: { t, r, b, l: [kind, colour] } }.
+  // Cells keep only a number, s, that points into the workbook's table of styles.
+  const BORDER_SIDES = ["t", "r", "b", "l"];
+  function cleanStyle(st) {
+    const out = {};
+    for (const k of Object.keys(st || {}).sort()) {
+      const v = st[k];
+      if (v == null || v === false || v === "" || v === 0) continue;
+      if (k === "b" || k === "i" || k === "u" || k === "st" || k === "w") { out[k] = true; continue; }
+      if (k === "bd") { const bd = {}; for (const side of BORDER_SIDES) if (v[side]) bd[side] = v[side]; if (Object.keys(bd).length) out.bd = bd; continue; }
+      out[k] = v;
+    }
+    return out;
+  }
+  // a patch sets what it names and removes what it sets to null / false / "" ({ b: null } removes bold)
+  function mergeStyle(base, patch) {
+    const out = { ...(base || {}) };
+    for (const [k, v] of Object.entries(patch || {})) {
+      if (k === "bd") { const bd = { ...(out.bd || {}) }; for (const [side, val] of Object.entries(v || {})) { if (val == null) delete bd[side]; else bd[side] = val; } out.bd = bd; }
+      else if (v == null || v === false || v === "") delete out[k];
+      else out[k] = v;
+    }
+    return cleanStyle(out);
+  }
+
   // two cells are the same edit when they hold the same value or the same formula (a formula's computed value doesn't count)
   function sameCell(a, b) {
     if (!a || !b) return !a && !b;
+    if ((a.s || 0) !== (b.s || 0)) return false;
     if (a.f != null || b.f != null) return a.f === b.f;
     return a.v === b.v;
   }
 
   // ------------------------------------------------------------------ Sheet
   class Sheet {
-    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); }
+    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); }
     get(r, c) { return this.cells.get(key(r, c)) || null; }
-    set(r, c, cell) { if (cell == null || (cell.v == null && cell.f == null)) this.cells.delete(key(r, c)); else this.cells.set(key(r, c), cell); }
+    // a cell exists while it holds a value, a formula or a style
+    set(r, c, cell) { if (cell == null || (cell.v == null && cell.f == null && !cell.s)) this.cells.delete(key(r, c)); else this.cells.set(key(r, c), cell); }
+    // the style a cell without one of its own would have: its row's, else its column's
+    defaultStyle(r, c) { return this.rowStyles.get(r) || this.colStyles.get(c) || 0; }
     // bounding box of the used cells, or null
     usedRange() {
       if (!this.cells.size) return null;
@@ -137,12 +168,16 @@
       const rows = this.rows.toJSON(), cols = this.cols.toJSON();
       if (Object.keys(rows).length) o.rows = rows;
       if (Object.keys(cols).length) o.cols = cols;
+      if (this.colStyles.size) o.colStyles = Object.fromEntries(this.colStyles);
+      if (this.rowStyles.size) o.rowStyles = Object.fromEntries(this.rowStyles);
       return o;
     }
     static fromJSON(o) {
       const sheet = new Sheet(typeof o.name === "string" && o.name ? o.name : "Sheet1");
       for (const [ref, cell] of Object.entries(o.cells || {})) { const p = parseRef(ref); if (p && cell && typeof cell === "object") sheet.set(p.r, p.c, { ...cell }); }
       sheet.rows.load(o.rows); sheet.cols.load(o.cols);
+      for (const [k, v] of Object.entries(o.colStyles || {})) if (v) sheet.colStyles.set(Number(k), v);
+      for (const [k, v] of Object.entries(o.rowStyles || {})) if (v) sheet.rowStyles.set(Number(k), v);
       return sheet;
     }
   }
@@ -151,7 +186,7 @@
   // A group is one user action: { cells: [{ sheet, r, c, before, after }], sizes: [{ sheet, axis, index, before, after }] }.
   class History {
     constructor(limit) { this.limit = limit || 500; this.undoStack = []; this.redoStack = []; }
-    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
+    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
     canUndo() { return this.undoStack.length > 0; }
     canRedo() { return this.redoStack.length > 0; }
     undo() { const g = this.undoStack.pop(); if (g) this.redoStack.push(g); return g || null; }
@@ -160,16 +195,35 @@
 
   // ------------------------------------------------------------------ Workbook
   class Workbook {
-    constructor(sheets, Engine) {
+    constructor(sheets, Engine, options) {
       this.sheets = sheets && sheets.length ? sheets : [new Sheet("Sheet1")]; this.history = new History();
-      this.engine = Engine ? new Engine(this) : null;
+      this.styles = [{}]; this._styleIds = new Map([["{}", 0]]);
+      for (const st of (options && options.styles) || []) this.styleId(st);
+      this.engine = Engine ? new Engine(this, options) : null;
       if (this.engine) this.engine.rebuild();
     }
     // Engine (optional): the formula engine's class; with it, formulas are calculated and kept up to date
-    static fromJSON(o, Engine) { return new Workbook(((o && o.sheets) || []).map(s => Sheet.fromJSON(s)), Engine); }
+    // options: { locale } for the engine
+    static fromJSON(o, Engine, options) {
+      const styles = (o && o.styles) || [];
+      const wb = new Workbook(((o && o.sheets) || []).map(s => Sheet.fromJSON(s)), null, { ...(options || {}), styles });
+      // ids in the file stay valid: the table is rebuilt in the same order
+      wb.styles = [{}]; wb._styleIds = new Map([["{}", 0]]);
+      (styles.length ? styles : [{}]).forEach((st, i) => { if (i === 0) return; wb.styles.push(cleanStyle(st)); wb._styleIds.set(JSON.stringify(cleanStyle(st)), i); });
+      if (Engine) { wb.engine = new Engine(wb, options); wb.engine.rebuild(); }
+      return wb;
+    }
+    // the id of a style in this workbook's table (added when new)
+    styleId(style) {
+      const clean = cleanStyle(style), key = JSON.stringify(clean);
+      let id = this._styleIds.get(key);
+      if (id === undefined) { id = this.styles.length; this.styles.push(clean); this._styleIds.set(key, id); }
+      return id;
+    }
+    style(id) { return this.styles[id || 0] || this.styles[0]; }
     // call after sheets are added, renamed or removed: formulas that name a sheet must be read again
     sheetsChanged() { if (this.engine) this.engine.rebuild(); }
-    toJSON() { return { format: "hyadecalc", version: 1, sheets: this.sheets.map(s => s.toJSON()) }; }
+    toJSON() { const o = { format: "hyadecalc", version: 1, sheets: this.sheets.map(s => s.toJSON()) }; if (this.styles.length > 1) o.styles = this.styles; return o; }
     sheet(i) { return this.sheets[i]; }
     uniqueSheetName(base) {
       const taken = new Set(this.sheets.map(s => s.name.toLowerCase()));
@@ -177,16 +231,68 @@
     }
     // Apply a user edit as one undoable action. edits: [{ r, c, cell }] on one sheet.
     edit(sheetIndex, edits, extra) {
-      const sheet = this.sheets[sheetIndex], group = { cells: [], sizes: (extra && extra.sizes) || [] };
+      const sheet = this.sheets[sheetIndex], group = { cells: [], sizes: (extra && extra.sizes) || [], axisStyles: (extra && extra.axisStyles) || [] };
       for (const { r, c, cell } of edits) {
-        const before = sheet.get(r, c), after = cell || null;
+        const before = sheet.get(r, c);
+        let after = cell || null;
+        if (after && !before && after.s === undefined) { const d = sheet.defaultStyle(r, c); if (d) after = { ...after, s: d }; }
         if (sameCell(before, after)) continue;
         group.cells.push({ sheet: sheetIndex, r, c, before: before && { ...before }, after: after && { ...after } });
         sheet.set(r, c, after && { ...after });
       }
       this.history.push(group);
-      if (this.engine && group.cells.length) this.engine.update(group.cells.map(ch => ({ sheet: ch.sheet, r: ch.r, c: ch.c })));
+      this._recalc(group);
       return group;
+    }
+    // only the cells whose content changed need the formulas calculated again (not a style change)
+    _recalc(group) {
+      if (!this.engine) return;
+      const changed = group.cells.filter(ch => { const a = ch.before, b = ch.after; return !a || !b || a.f !== b.f || a.v !== b.v; });
+      if (changed.length) this.engine.update(changed.map(ch => ({ sheet: ch.sheet, r: ch.r, c: ch.c })));
+    }
+    // ---- formatting
+    // Apply a style patch to a range as one undoable action. Whole columns or rows set the default style of that
+    // column or row (cells typed there later inherit it) as well as the cells that already exist.
+    format(sheetIndex, range, patch) {
+      const sheet = this.sheets[sheetIndex], edits = [], axisStyles = [];
+      const apply = old => patch.__style !== undefined ? patch.__style : this.styleId(patch.__clear ? {} : mergeStyle(this.style(old), patch));
+      const wholeCols = range.r1 === 0 && range.r2 === MAX_ROWS - 1, wholeRows = range.c1 === 0 && range.c2 === MAX_COLS - 1;
+      if (wholeCols || wholeRows) {
+        const kind = wholeRows && !(wholeCols && wholeRows) ? "row" : "col", map = kind === "row" ? sheet.rowStyles : sheet.colStyles;
+        const from = kind === "row" ? range.r1 : range.c1, to = kind === "row" ? range.r2 : range.c2;
+        for (let i = from; i <= to; i++) { const before = map.get(i) || 0, after = apply(before); if (after !== before) { axisStyles.push({ sheet: sheetIndex, kind, index: i, before, after }); if (after) map.set(i, after); else map.delete(i); } }
+        for (const [k, cell] of sheet.cells) {
+          const r = Math.floor(k / MAX_COLS), c = k % MAX_COLS;
+          if (r >= range.r1 && r <= range.r2 && c >= range.c1 && c <= range.c2) { const s = apply(cell.s || 0); if (s !== (cell.s || 0)) edits.push({ r, c, cell: { ...cell, s: s || undefined } }); }
+        }
+      } else {
+        const area = (range.r2 - range.r1 + 1) * (range.c2 - range.c1 + 1);
+        if (area > 250000) return { tooBig: true };
+        for (let r = range.r1; r <= range.r2; r++) for (let c = range.c1; c <= range.c2; c++) {
+          const cell = sheet.get(r, c), s = apply(cell ? cell.s || 0 : sheet.defaultStyle(r, c));
+          if (s !== (cell ? cell.s || 0 : sheet.defaultStyle(r, c))) edits.push({ r, c, cell: cell ? { ...cell, s: s || undefined } : { s } });
+        }
+      }
+      for (const e of edits) if (e.cell && e.cell.s === undefined) delete e.cell.s;
+      return this.edit(sheetIndex, edits, { axisStyles });
+    }
+    // Borders on a range, as one undoable action. mode: all, outside, inside, top, bottom, left, right, none; border: [kind, colour] or null
+    borders(sheetIndex, range, mode, border) {
+      const sheet = this.sheets[sheetIndex], edits = [];
+      if ((range.r2 - range.r1 + 1) * (range.c2 - range.c1 + 1) > 250000) return { tooBig: true };
+      for (let r = range.r1; r <= range.r2; r++) for (let c = range.c1; c <= range.c2; c++) {
+        const top = r === range.r1, bottom = r === range.r2, left = c === range.c1, right = c === range.c2, sides = {};
+        const set = side => { sides[side] = mode === "none" ? null : border; };
+        if (mode === "all" || mode === "none") BORDER_SIDES.forEach(set);
+        else if (mode === "outside") { if (top) set("t"); if (bottom) set("b"); if (left) set("l"); if (right) set("r"); }
+        else if (mode === "inside") { if (!top) set("t"); if (!bottom) set("b"); if (!left) set("l"); if (!right) set("r"); }
+        else if (mode === "top" && top) set("t"); else if (mode === "bottom" && bottom) set("b"); else if (mode === "left" && left) set("l"); else if (mode === "right" && right) set("r");
+        if (!Object.keys(sides).length) continue;
+        const cell = sheet.get(r, c), old = cell ? cell.s || 0 : sheet.defaultStyle(r, c), id = this.styleId(mergeStyle(this.style(old), { bd: sides }));
+        if (id !== old) edits.push({ r, c, cell: cell ? { ...cell, s: id || undefined } : { s: id } });
+      }
+      for (const e of edits) if (e.cell && e.cell.s === undefined) delete e.cell.s;
+      return this.edit(sheetIndex, edits);
     }
     resize(sheetIndex, axisName, index, size) {
       const axis = this.sheets[sheetIndex][axisName], before = axis.size(index);
@@ -199,12 +305,13 @@
     _apply(group, undo) {
       for (const ch of (undo ? [...group.cells].reverse() : group.cells)) this.sheets[ch.sheet].set(ch.r, ch.c, (undo ? ch.before : ch.after) && { ...(undo ? ch.before : ch.after) });
       for (const sz of group.sizes || []) this.sheets[sz.sheet][sz.axis].set(sz.index, undo ? sz.before : sz.after);
-      if (this.engine && group.cells.length) this.engine.update(group.cells.map(ch => ({ sheet: ch.sheet, r: ch.r, c: ch.c })));
+      for (const as of group.axisStyles || []) { const map = as.kind === "row" ? this.sheets[as.sheet].rowStyles : this.sheets[as.sheet].colStyles, id = undo ? as.before : as.after; if (id) map.set(as.index, id); else map.delete(as.index); }
+      this._recalc(group);
       return group;
     }
     undo() { const g = this.history.undo(); return g ? this._apply(g, true) : null; }
     redo() { const g = this.history.redo(); return g ? this._apply(g, false) : null; }
   }
 
-  return { MAX_ROWS, MAX_COLS, sameCell, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
+  return { MAX_ROWS, MAX_COLS, sameCell, cleanStyle, mergeStyle, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
 });

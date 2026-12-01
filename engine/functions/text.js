@@ -1,4 +1,4 @@
-// Text. (TEXT() arrives with the number formats in step 4.)
+// Text.
 (function (root) {
   "use strict";
   const E = root.HyadeCalcEngine = root.HyadeCalcEngine || {};
@@ -40,6 +40,13 @@
     return at < 0 ? ERR.VALUE : at + 1;
   } });
   find("FIND", false); find("SEARCH", true);
+  // TEXT(value, "0.00"): the code is read with the language's separators, as in Excel ("#.##0,00" in Italian)
+  S("TEXT", { min: 2, max: 2, fn: (v, f, ctx) => {
+    f = toStr(f); if (isErr(f)) return f;
+    if (typeof v === "string") { const n = parseNumber(v); if (n !== null) v = n; }
+    const loc = ctx && ctx.env && ctx.env.numberLocale ? ctx.env.numberLocale() : {};
+    return E.numfmt.format(v == null || v === MISSING ? 0 : v, f, loc).text;
+  } });
   S("CONCATENATE", { min: 1, max: 255, fn: (...parts) => { parts.pop(); let out = ""; for (const p of parts) { const s = toStr(p); if (isErr(s)) return s; out += s; } return out; } });
   define("TEXTJOIN", { min: 3, max: 255, fn: (a, ctx) => {
     const delim = toStr(E.one(a[0], ctx)); if (isErr(delim)) return delim;

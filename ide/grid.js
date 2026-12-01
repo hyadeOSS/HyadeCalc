@@ -32,12 +32,80 @@
       return { cell: { f: en } };
     }
     if (lang() === "it" && /^[+-]?(\d+,\d*|,\d+)(e[+-]?\d+)?%?$/i.test(text.trim())) text = text.trim().replace(",", ".");
-    return { cell: M.parseInput(text) };
+    const typed = E && E.serialOf ? typedValue(text) : null;
+    if (typed && typed.v !== undefined) return { cell: { v: typed.v }, nf: typed.nf };
+    return { cell: M.parseInput(text), nf: typed ? typed.nf : null };
   };
-  const copyCell = (cell, dr, dc) => !cell ? null : cell.f != null && E ? { f: E.shiftFormula(cell.f, dr, dc) } : { ...cell };
+  // the cell to store for something typed: it keeps the style the cell had, and a typed date or % brings its format
+  function styledCell(r, c, parsed) {
+    const sh = sheet(), existing = sh.get(r, c), base = parsed.cell ? { ...parsed.cell } : null;
+    const own = existing ? existing.s || 0 : sh.defaultStyle(r, c);
+    if (!base) return own ? { s: own } : null;
+    let id = own;
+    if (parsed.nf && !G.wb.style(own).nf) id = G.wb.styleId(M.mergeStyle(G.wb.style(own), { nf: parsed.nf }));
+    if (id) base.s = id;
+    return base;
+  }
+  G.styledCell = styledCell;
+  // dates, times and percentages typed as text become numbers with the format Excel would give them
+  const DATE_ISO = /^(\d{4})-(\d{1,2})-(\d{1,2})$/, DATE_SLASH = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, TIME = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+  function dateValue(y, m, d, nf) {
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d && y >= 1900 ? { v: E.serialOf(y, m, d), nf } : null;
+  }
+  function typedValue(text) {
+    const t = text.trim(); let m;
+    if ((m = DATE_ISO.exec(t))) return dateValue(+m[1], +m[2], +m[3], "yyyy-mm-dd");
+    if ((m = DATE_SLASH.exec(t))) return lang() === "it" ? dateValue(+m[3], +m[2], +m[1], "dd/mm/yyyy") : dateValue(+m[3], +m[1], +m[2], "mm/dd/yyyy");
+    if ((m = TIME.exec(t)) && +m[1] < 24 && +m[2] < 60 && (!m[3] || +m[3] < 60)) return { v: (+m[1] * 3600 + +m[2] * 60 + (+m[3] || 0)) / 86400, nf: m[3] ? "hh:mm:ss" : "hh:mm" };
+    if ((m = /^[+-]?\d*([.,])?(\d*)%$/.exec(t)) && /\d/.test(t)) return { nf: m[1] ? "0." + "0".repeat(m[2].length) + "%" : "0%" };
+    return null;
+  }
+  const copyCell = (cell, dr, dc) => !cell ? null : cell.f != null && E ? (cell.s ? { f: E.shiftFormula(cell.f, dr, dc), s: cell.s } : { f: E.shiftFormula(cell.f, dr, dc) }) : { ...cell };
   G.editRefs = [];                                       // the references written in the formula being edited, to show them on the grid
   G.pointMode = () => false; G.pointInsert = () => {};   // clicking a cell while writing a formula (see formula-ui.js)
   const REF_COLORS = ["#4c8dff", "#ff8a4c", "#b48cff", "#3ddc97", "#ff5c9a", "#ffcf4c"];
+
+  // ------------------------------------------------------------------ cell styles on the canvas
+  const FONTS = {
+    inter: '"Inter", "Segoe UI", system-ui, sans-serif', poppins: '"Poppins", "Inter", system-ui, sans-serif', arial: "Arial, Helvetica, sans-serif", verdana: "Verdana, Geneva, sans-serif",
+    georgia: 'Georgia, "Times New Roman", serif', times: '"Times New Roman", Times, serif', courier: '"Courier New", Courier, monospace', mono: '"JetBrains Mono", "Cascadia Code", Consolas, monospace'
+  };
+  G.FONTS = [["inter", "Inter"], ["poppins", "Poppins"], ["arial", "Arial"], ["verdana", "Verdana"], ["georgia", "Georgia"], ["times", "Times New Roman"], ["courier", "Courier New"], ["mono", "JetBrains Mono"]];
+  const DEFAULT_PT = 10, PX = pt => pt * 4 / 3;
+  G.DEFAULT_PT = DEFAULT_PT;
+  const fontCache = new WeakMap();
+  const fontOf = st => {
+    let f = fontCache.get(st);
+    if (!f) { f = `${st.i ? "italic " : ""}${st.b ? "600 " : ""}${PX(st.z || DEFAULT_PT)}px ${FONTS[st.f] || FONTS.inter}`; fontCache.set(st, f); }
+    return f;
+  };
+  G.fontOf = fontOf;
+  const outLocale = () => lang() === "it" ? { decimal: ",", thousands: ".", locale: "it" } : { decimal: ".", thousands: ",", locale: "en" };
+  // the text a cell shows, and a colour the number format may ask for ([Red])
+  function shownText(cell, st) {
+    if (st.nf && cell.v !== undefined && cell.v !== null && E && E.numfmt) { const f = E.numfmt.format(cell.v, st.nf, outLocale()); return f; }
+    return { text: M.display(cell, decimal()), color: null };
+  }
+  G.shownText = cell => shownText(cell, G.wb.style(cell.s));
+  const fillOf = (sh, r, c, cell) => G.wb.style(cell ? cell.s || 0 : sh.defaultStyle(r, c)).fl || null;
+  const wrapCache = new Map();
+  function wrapLines(text, maxW) {
+    const key = ctx.font + "|" + maxW + "|" + text, hit = wrapCache.get(key);
+    if (hit) return hit;
+    const out = [];
+    for (const para of String(text).split("\n")) {
+      let line = "";
+      for (const word of para.split(" ")) {
+        const test = line ? line + " " + word : word;
+        if (line && ctx.measureText(test).width > maxW) { out.push(line); line = word; } else line = test;
+      }
+      out.push(line);
+    }
+    if (wrapCache.size > 3000) wrapCache.clear();
+    wrapCache.set(key, out);
+    return out;
+  }
 
   let colors = {}, dpr = 1, viewW = 0, viewH = 0, raf = 0, clip = null;
   let anchor = { r: 0, c: 0 }, focus = { r: 0, c: 0 };      // the selection runs from anchor to focus; anchor is the active cell
@@ -90,12 +158,8 @@
     const r1 = sh.rows.indexAt(top), r2 = Math.min(MAX_ROWS - 1, sh.rows.indexAt(top + viewH - HEAD_H));
     const sel = rect(), whole = { rows: sel.c1 === 0 && sel.c2 === MAX_COLS - 1, cols: sel.r1 === 0 && sel.r2 === MAX_ROWS - 1 };
 
-    // selection fill (under the lines and the text)
     ctx.save(); ctx.beginPath(); ctx.rect(HEAD_W, HEAD_H, viewW - HEAD_W, viewH - HEAD_H); ctx.clip();
     const sx1 = colX(sel.c1), sy1 = rowY(sel.r1), sx2 = colX(sel.c2 + 1), sy2 = rowY(sel.r2 + 1);
-    ctx.fillStyle = colors.accentSoft; ctx.fillRect(sx1, sy1, sx2 - sx1, sy2 - sy1);
-    ctx.fillStyle = colors.bg;                                        // the active cell stays unshaded
-    { const ax = colX(anchor.c), ay = rowY(anchor.r); ctx.fillRect(ax, ay, colX(anchor.c + 1) - ax, rowY(anchor.r + 1) - ay); }
 
     // gridlines
     ctx.strokeStyle = colors.line; ctx.lineWidth = 1; ctx.beginPath();
@@ -103,12 +167,49 @@
     for (let r = r1; r <= r2 + 1; r++) { const y = Math.round(rowY(r)) - 0.5; ctx.moveTo(HEAD_W, y); ctx.lineTo(viewW, y); }
     ctx.stroke();
 
+    // the cells in view (and one more around them, for borders): a dense walk when the view is smaller than the data, else the data
+    const list = [], wb = G.wb;
+    const vr1 = Math.max(0, r1 - 1), vr2 = Math.min(MAX_ROWS - 1, r2 + 1), vc1 = Math.max(0, c1 - 1), vc2 = Math.min(MAX_COLS - 1, c2 + 1);
+    if ((vr2 - vr1 + 1) * (vc2 - vc1 + 1) <= sh.cells.size) { for (let r = vr1; r <= vr2; r++) for (let c = vc1; c <= vc2; c++) { const cell = sh.get(r, c); if (cell) list.push(r, c, cell); } }
+    else for (const [k, cell] of sh.cells) { const r = Math.floor(k / MAX_COLS), c = k % MAX_COLS; if (r >= vr1 && r <= vr2 && c >= vc1 && c <= vc2) list.push(r, c, cell); }
+
+    // fills: whole columns and rows first, then each cell's own (a cell with another style covers them)
+    const band = (x, y, w, h, color) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
+    for (let c = c1; c <= c2; c++) { const id = sh.colStyles.get(c); if (id) { const fl = wb.style(id).fl; if (fl) band(colX(c), HEAD_H, colX(c + 1) - colX(c), viewH, fl); } }
+    for (let r = r1; r <= r2; r++) { const id = sh.rowStyles.get(r); if (id) { const fl = wb.style(id).fl; if (fl) band(HEAD_W, rowY(r), viewW, rowY(r + 1) - rowY(r), fl); } }
+    for (let i = 0; i < list.length; i += 3) {
+      const r = list[i], c = list[i + 1], cell = list[i + 2];
+      if (r < r1 || r > r2 || c < c1 || c > c2 || !cell.s) continue;
+      const fl = wb.style(cell.s).fl, under = sh.defaultStyle(r, c) && wb.style(sh.defaultStyle(r, c)).fl;
+      if (fl || under) band(colX(c), rowY(r), colX(c + 1) - colX(c), rowY(r + 1) - rowY(r), fl || colors.bg);
+    }
+    // the selection, with the active cell left as it is
+    ctx.fillStyle = colors.accentSoft; ctx.fillRect(sx1, sy1, sx2 - sx1, sy2 - sy1);
+    { const ax = colX(anchor.c), ay = rowY(anchor.r), aw = colX(anchor.c + 1) - ax, ah = rowY(anchor.r + 1) - ay, ac = sh.get(anchor.r, anchor.c);
+      ctx.fillStyle = colors.bg; ctx.fillRect(ax, ay, aw, ah); const fl = fillOf(sh, anchor.r, anchor.c, ac); if (fl) { ctx.fillStyle = fl; ctx.fillRect(ax, ay, aw, ah); } }
+
+    // borders
+    for (let i = 0; i < list.length; i += 3) {
+      const cell = list[i + 2]; if (!cell.s) continue;
+      const bd = wb.style(cell.s).bd; if (!bd) continue;
+      const r = list[i], c = list[i + 1], x = colX(c), y = rowY(r), x2 = colX(c + 1), y2 = rowY(r + 1);
+      for (const side of ["t", "r", "b", "l"]) {
+        const b = bd[side]; if (!b) continue;
+        const kind = b[0], w = kind === 2 ? 2 : kind === 3 ? 3 : 1;
+        ctx.strokeStyle = b[1] || colors.text; ctx.lineWidth = w; ctx.setLineDash(kind === 4 ? [5, 3] : kind === 5 ? [1.5, 2.5] : []);
+        ctx.beginPath();
+        if (side === "t") { ctx.moveTo(x, Math.round(y) + 0.5 * (w % 2)); ctx.lineTo(x2, Math.round(y) + 0.5 * (w % 2)); }
+        else if (side === "b") { ctx.moveTo(x, Math.round(y2) - 0.5 * (w % 2)); ctx.lineTo(x2, Math.round(y2) - 0.5 * (w % 2)); }
+        else if (side === "l") { ctx.moveTo(Math.round(x) + 0.5 * (w % 2), y); ctx.lineTo(Math.round(x) + 0.5 * (w % 2), y2); }
+        else { ctx.moveTo(Math.round(x2) - 0.5 * (w % 2), y); ctx.lineTo(Math.round(x2) - 0.5 * (w % 2), y2); }
+        ctx.stroke();
+      }
+    }
+    ctx.setLineDash([]);
+
     // text
-    ctx.font = FONT; ctx.textBaseline = "middle";
-    const cellsInView = (r2 - r1 + 1) * (c2 - c1 + 1);
-    const visit = (r, c, cell) => drawCell(sh, r, c, cell, c2);
-    if (cellsInView <= sh.cells.size) { for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) { const cell = sh.get(r, c); if (cell) visit(r, c, cell); } }
-    else for (const [k, cell] of sh.cells) { const { r, c } = M.unkey(k); if (r >= r1 && r <= r2 && c >= c1 && c <= c2) visit(r, c, cell); }
+    ctx.textBaseline = "middle";
+    for (let i = 0; i < list.length; i += 3) { const r = list[i], c = list[i + 1]; if (r >= r1 && r <= r2 && c >= c1 && c <= c2) drawCell(sh, r, c, list[i + 2], c2); }
 
     // the references of the formula being edited, each in its own colour
     if (G.editing && G.editRefs.length) {
@@ -153,23 +254,38 @@
   }
 
   function drawCell(sh, r, c, cell, lastCol) {
-    const text = M.display(cell, decimal());
+    if (cell.v === undefined && cell.f == null) return;
+    const st = G.wb.style(cell.s), x = colX(c), y = rowY(r), w = colX(c + 1) - x, h = rowY(r + 1) - y;
+    const shown = shownText(cell, st);
+    let text = shown.text;
     if (text === "") return;
-    const x = colX(c), y = rowY(r), w = colX(c + 1) - x, h = rowY(r + 1) - y;
     const isNum = typeof cell.v === "number", isBool = typeof cell.v === "boolean", isErr = !!cell.v && typeof cell.v === "object" && typeof cell.v.err === "string";
-    ctx.fillStyle = isErr ? colors.err : isNum ? colors.num : colors.text;
+    ctx.font = fontOf(st);
+    const px = PX(st.z || DEFAULT_PT);
+    if ((isNum || st.nf) && ctx.measureText(text).width > w - 2 * PAD && !st.w) text = "#".repeat(Math.max(1, Math.floor((w - 2 * PAD) / ctx.measureText("#").width)));
+    ctx.fillStyle = isErr ? colors.err : shown.color || st.c || (isNum ? colors.num : colors.text);
+    const align = st.al === "l" ? "left" : st.al === "c" ? "center" : st.al === "r" ? "right" : isNum ? "right" : isBool || isErr ? "center" : "left";
     ctx.save();
     ctx.beginPath();
     let clipW = w;
-    if (!isNum && !isBool && !isErr) {                              // text spills into empty neighbours on the right
+    if (!isNum && !isBool && !isErr && !st.w && align === "left") {  // text spills into empty neighbours on the right
       let cc = c + 1;
       while (cc <= lastCol + 1 && clipW < 2000 && !sh.get(r, cc)) { clipW += sh.cols.size(cc); cc++; }
     }
     ctx.rect(x + 1, y + 1, clipW - 2, h - 2); ctx.clip();
-    const ty = y + h / 2 + 1;
-    if (isNum) { ctx.textAlign = "right"; ctx.fillText(text, x + w - PAD, ty); }
-    else if (isBool || isErr) { ctx.textAlign = "center"; ctx.fillText(text, x + w / 2, ty); }
-    else { ctx.textAlign = "left"; ctx.fillText(text, x + PAD, ty); }
+    const indent = align === "left" ? (st.ind || 0) * 9 : 0;
+    const tx = align === "left" ? x + PAD + indent : align === "right" ? x + w - PAD : x + w / 2;
+    ctx.textAlign = align;
+    const lines = st.w ? wrapLines(text, w - 2 * PAD - indent) : [text], lineH = px * 1.3, block = lines.length * lineH;
+    const top = st.va === "t" ? y + 2 : st.va === "m" || (st.w && block > h - 4) ? y + (h - block) / 2 : y + h - 2 - block;
+    lines.forEach((line, i) => {
+      const ty = top + i * lineH + lineH / 2 + 0.5;
+      ctx.fillText(line, tx, ty);
+      if (st.u || st.st) {
+        const width = ctx.measureText(line).width, x0 = align === "left" ? tx : align === "right" ? tx - width : tx - width / 2;
+        ctx.fillRect(x0, st.u ? ty + px * 0.45 : ty, width, 1);
+      }
+    });
     ctx.restore(); ctx.textAlign = "left";
   }
 
@@ -284,6 +400,7 @@
     if (!drag) return;
     const d = drag; drag = null;
     if (d.kind === "point") { editor.focus(); return; }
+    if ((d.kind === "cells" || d.kind === "cols" || d.kind === "rows") && G.onSelectionDone) G.onSelectionDone();
     const sh = sheet();
     if (d.kind === "resize-col" && sh.cols.size(d.c) !== d.before) { G.wb.history.push({ cells: [], sizes: [{ sheet: G.sheetIndex, axis: "cols", index: d.c, before: d.before, after: sh.cols.size(d.c) }] }); G.onChange(); }
     if (d.kind === "resize-row" && sh.rows.size(d.r) !== d.before) { G.wb.history.push({ cells: [], sizes: [{ sheet: G.sheetIndex, axis: "rows", index: d.r, before: d.before, after: sh.rows.size(d.r) }] }); G.onChange(); }
@@ -297,9 +414,9 @@
     else if (h.kind === "row-edge") { const before = sheet().rows.size(h.r); G.wb.resize(G.sheetIndex, "rows", h.r, 20); if (before !== 20) { layout(); G.onChange(); } }
   });
   function autosizeCol(c) {
-    const sh = sheet(); ctx.font = FONT;
+    const sh = sheet();
     let widest = 0;
-    for (const [k, cell] of sh.cells) { const u = M.unkey(k); if (u.c === c) widest = Math.max(widest, ctx.measureText(M.display(cell)).width); }
+    for (const [k, cell] of sh.cells) { const u = M.unkey(k); if (u.c !== c) continue; const st = G.wb.style(cell.s); ctx.font = fontOf(st); widest = Math.max(widest, ctx.measureText(shownText(cell, st).text).width); }
     const size = clamp(Math.ceil(widest) + PAD * 2 + 4, 40, 700), before = sh.cols.size(c);
     if (widest && size !== before) { G.wb.resize(G.sheetIndex, "cols", c, size); layout(); G.onChange(); }
   }
@@ -310,7 +427,7 @@
     const sh = sheet(), { r, c } = G.editing;
     const x = colX(c), y = rowY(r), w = colX(c + 1) - x, h = rowY(r + 1) - y;
     const box = scroll.getBoundingClientRect(), wbox = wrap.getBoundingClientRect();
-    ctx.font = FONT;
+    ctx.font = editor.style.font || FONT;
     const need = ctx.measureText(editor.value || "").width + PAD * 2 + 14;
     editor.style.left = (x + box.left - wbox.left) + "px"; editor.style.top = (y + box.top - wbox.top) + "px";
     editor.style.width = Math.min(Math.max(w, need), viewW - x - 4) + "px"; editor.style.height = h + "px";
@@ -321,6 +438,7 @@
     const { r, c } = anchor;
     reveal(r, c);
     G.editing = { r, c, mode, original: G.cellText(sheet().get(r, c)) };
+    { const cell = sheet().get(r, c), st = G.wb.style(cell ? cell.s : sheet().defaultStyle(r, c)); editor.style.font = fontOf(st); editor.style.color = st.c || ""; editor.style.textAlign = st.al === "r" ? "right" : st.al === "c" ? "center" : ""; }
     editor.value = initial != null ? initial : G.editing.original;
     editor.classList.remove("hidden");
     placeEditor();
@@ -337,7 +455,7 @@
     if (text !== original) {
       const parsed = G.inputToCell(text);
       if (parsed.error) { G.showEditError(parsed.error); editor.focus(); return false; }
-      cell = parsed.cell;
+      cell = styledCell(r, c, parsed);
     }
     G.editing = null; editor.classList.add("hidden"); editor.value = ""; G.editRefs = []; G.showEditError(null); G.hideSuggestions && G.hideSuggestions();
     if (text !== original) { G.wb.edit(G.sheetIndex, [{ r, c, cell }]); G.onChange(); }
@@ -357,7 +475,7 @@
     if (text !== G.cellText(sheet().get(r, c))) {
       const parsed = G.inputToCell(text);
       if (parsed.error) { HC.toast("error", parsed.error); return false; }
-      G.wb.edit(G.sheetIndex, [{ r, c, cell: parsed.cell }]); G.onChange();
+      G.wb.edit(G.sheetIndex, [{ r, c, cell: styledCell(r, c, parsed) }]); G.onChange();
     }
     invalidate(); G.onSelection(G.sel, anchor); return true;
   };
@@ -384,8 +502,9 @@
   function clearSelection() {
     const sh = sheet(), s = rect(), edits = [];
     const area = (s.r2 - s.r1 + 1) * (s.c2 - s.c1 + 1);
-    if (area > sh.cells.size) { for (const k of sh.cells.keys()) { const u = M.unkey(k); if (u.r >= s.r1 && u.r <= s.r2 && u.c >= s.c1 && u.c <= s.c2) edits.push({ r: u.r, c: u.c, cell: null }); } }
-    else for (let r = s.r1; r <= s.r2; r++) for (let c = s.c1; c <= s.c2; c++) if (sh.get(r, c)) edits.push({ r, c, cell: null });
+    const keep = cell => cell && cell.s ? { s: cell.s } : null;                     // Delete clears the content, not the formatting
+    if (area > sh.cells.size) { for (const [k, cell] of sh.cells) { const u = M.unkey(k); if (u.r >= s.r1 && u.r <= s.r2 && u.c >= s.c1 && u.c <= s.c2 && (cell.v !== undefined || cell.f != null)) edits.push({ r: u.r, c: u.c, cell: keep(cell) }); } }
+    else for (let r = s.r1; r <= s.r2; r++) for (let c = s.c1; c <= s.c2; c++) { const cell = sh.get(r, c); if (cell && (cell.v !== undefined || cell.f != null)) edits.push({ r, c, cell: keep(cell) }); }
     if (edits.length) { G.wb.edit(G.sheetIndex, edits); G.onChange(); invalidate(); G.onSelection(G.sel, anchor); }
   }
   // Ctrl+D / Ctrl+R: copy the first row / column of the selection over the rest
@@ -443,7 +562,7 @@
     if (internal) grid = clip.cells;
     else {
       grid = [];
-      for (const row of parseTSV(text)) { const out = []; for (const field of row) { const parsed = field === "" ? { cell: null } : G.inputToCell(field); out.push(parsed.error ? { v: field } : parsed.cell); } grid.push(out); }
+      for (const row of parseTSV(text)) { const out = []; for (const field of row) { const parsed = field === "" ? { cell: null } : G.inputToCell(field); out.push(parsed.error ? { cell: { v: field } } : parsed); } grid.push(out); }
     }
     const rows = grid.length, cols = Math.max(...grid.map(row => row.length));
     // pasting one value over a bigger selection fills it
@@ -453,7 +572,7 @@
       if (r >= MAX_ROWS || c >= MAX_COLS) continue;
       const src = grid[dr % rows][dc % cols];
       // copied formulas move their references along; cut ones keep them (the cells moved, the formulas didn't)
-      edits.push({ r, c, cell: internal && !clip.cut ? copyCell(src, r - (clip.r + dr % rows), c - (clip.c + dc % cols)) : src ? { ...src } : null });
+      edits.push({ r, c, cell: internal ? (clip.cut ? (src ? { ...src } : null) : copyCell(src, r - (clip.r + dr % rows), c - (clip.c + dc % cols))) : styledCell(r, c, src || { cell: null }) });
     }
     G.wb.edit(G.sheetIndex, edits); G.onChange();
     setSelection({ r: s.r1, c: s.c1 }, { r: Math.min(MAX_ROWS - 1, s.r1 + fillR - 1), c: Math.min(MAX_COLS - 1, s.c1 + fillC - 1) });
@@ -492,6 +611,39 @@
     const first = group.cells && group.cells[0];
     if (first && first.sheet === G.sheetIndex) setSelection({ r: first.r, c: first.c });
     G.onChange(); invalidate(); G.onSelection(G.sel, anchor);
+  }
+
+  // ------------------------------------------------------------------ formatting commands (the toolbar and the dialogs use these)
+  G.activeStyle = () => { const c = sheet().get(anchor.r, anchor.c); return G.wb.style(c ? c.s : sheet().defaultStyle(anchor.r, anchor.c)); };
+  G.activeCell = () => sheet().get(anchor.r, anchor.c);
+  G.applyFormat = patch => {
+    const g = G.wb.format(G.sheetIndex, rect(), patch);
+    if (g && g.tooBig) { HC.toast("warn", HC.t("hc.format.too-big", "That's a lot of cells. Select whole columns or rows to format them all.")); return false; }
+    if (g && (patch.w !== undefined || patch.z !== undefined || patch.__style !== undefined)) fitRows(rect(), g);
+    G.onChange(); invalidate(); G.onSelection(G.sel, anchor);
+    return true;
+  };
+  G.applyBorders = (mode, border) => {
+    const g = G.wb.borders(G.sheetIndex, rect(), mode, border);
+    if (g && g.tooBig) { HC.toast("warn", HC.t("hc.format.too-big", "That's a lot of cells. Select whole columns or rows to format them all.")); return false; }
+    G.onChange(); invalidate(); return true;
+  };
+  // rows grow to fit bigger text and wrapped lines (they never shrink: you may have sized them yourself)
+  function fitRows(range, group) {
+    const sh = sheet(), need = new Map();
+    const consider = (r, c, cell) => {
+      if (cell.v === undefined && cell.f == null) return;
+      const st = G.wb.style(cell.s), px = PX(st.z || DEFAULT_PT);
+      let h = Math.ceil(px * 1.2 + 4);
+      if (st.w) { ctx.font = fontOf(st); h = Math.ceil(wrapLines(shownText(cell, st).text, sh.cols.size(c) - 2 * PAD - (st.ind || 0) * 9).length * px * 1.25 + 4); }
+      if (h > (need.get(r) || 0)) need.set(r, h);
+    };
+    const area = (range.r2 - range.r1 + 1) * (range.c2 - range.c1 + 1);
+    if (area > sh.cells.size) { for (const [k, cell] of sh.cells) { const u = M.unkey(k); if (u.r >= range.r1 && u.r <= range.r2 && u.c >= range.c1 && u.c <= range.c2) consider(u.r, u.c, cell); } }
+    else for (let r = range.r1; r <= range.r2; r++) for (let c = range.c1; c <= range.c2; c++) { const cell = sh.get(r, c); if (cell) consider(r, c, cell); }
+    let changed = false;
+    for (const [r, h] of need) { const before = sh.rows.size(r); if (h > before) { sh.rows.set(r, h); group.sizes.push({ sheet: G.sheetIndex, axis: "rows", index: r, before, after: h }); changed = true; } }
+    if (changed) layout();
   }
 
   // ------------------------------------------------------------------ attach a workbook

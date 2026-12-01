@@ -15,8 +15,9 @@
 
   class Engine {
     // wb: anything with .sheets = [{ name, cells: Map, get(r, c) }]
-    constructor(wb) {
-      this.wb = wb;
+    // options.locale: "en" | "it", for TEXT() and the separators it writes
+    constructor(wb, options) {
+      this.wb = wb; this.locale = (options && options.locale) || "en";
       this.formulas = new Map();                         // id -> { id, s, r, c, text, comp, exact: [ids], ranges: [entries] }
       this.exact = new Map();                            // cell id -> Set(formula ids that read that cell)
       this.index = [];                                   // per sheet: { cols: Map(col -> Set(entry)), wide: Set(entry) }
@@ -66,6 +67,7 @@
       const wb = this.wb, self = this;
       return {
         aggregate: (s, r1, c1, r2, c2) => self._aggregate(s, r1, c1, r2, c2),
+        numberLocale: () => self.locale === "it" ? { decimal: ",", thousands: ".", codeDecimal: ",", codeThousands: ".", locale: "it" } : { decimal: ".", thousands: ",", codeDecimal: ".", codeThousands: ",", locale: "en" },
         sheetIndex: name => { const low = String(name).toLowerCase(); return wb.sheets.findIndex(s => s.name.toLowerCase() === low); },
         getValue: (s, r, c) => { const sh = wb.sheets[s]; if (!sh) return ERR.REF; const cell = sh.get(r, c); if (!cell) return null; return cell.v === undefined ? null : cell.v; },
         forEachCell: (s, r1, c1, r2, c2, fn) => {

@@ -123,7 +123,7 @@
       if (item === "-") { menu.append(el("div.menu-sep")); continue; }
       if (item.section) { menu.append(el("div.menu-label", {}, item.section)); continue; }
       const button = el("button.menu-item" + (item.danger ? ".danger" : ""), { role: "menuitem", disabled: item.disabled || null, onclick: () => { closeMenu(); item.action && item.action(); } },
-        item.icon ? icon(item.icon) : el("span", { style: { width: "18px" } }), el("span", {}, item.label), item.kbd ? el("span.kbd", {}, item.kbd) : null);
+        item.icon ? icon(item.icon) : el("span", { style: { width: "18px" } }), item.swatch ? el("i.swatch", { style: { background: item.swatch } }) : null, el("span", {}, item.label), item.kbd ? el("span.kbd", {}, item.kbd) : null, item.check ? icon("check", "menu-check") : null);
       buttons.push(button);
       menu.append(button);
     }
@@ -149,6 +149,20 @@
     return menu;
   };
   HC.closeMenu = closeMenu;
+  // a floating panel (a colour palette...) under an element; closes on an outside click or Escape
+  HC.popover = (anchor, content) => {
+    closeMenu();
+    const pop = el("div.menu.popover", { role: "dialog" }, content);
+    document.body.append(pop);
+    const a = anchor.getBoundingClientRect(), r = pop.getBoundingClientRect();
+    pop.style.left = Math.max(8, Math.min(a.left, innerWidth - r.width - 8)) + "px";
+    pop.style.top = (a.bottom + 4 + r.height > innerHeight - 8 ? Math.max(8, a.top - r.height - 4) : a.bottom + 4) + "px";
+    openMenu = pop;
+    setTimeout(() => document.addEventListener("mousedown", outside, true));
+    pop.tabIndex = -1;
+    pop.addEventListener("keydown", event => { if (event.key === "Escape") { closeMenu(); event.preventDefault(); } });
+    return pop;
+  };
 
   // ---------------------------------------------------------------- dialogs
   // Resolves with the value passed to close(); Escape and a click on the scrim close with null.

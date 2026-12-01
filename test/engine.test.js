@@ -1,7 +1,7 @@
 // Unit tests for the formula engine: node test/engine.test.js
 const assert = require("assert");
 require("../engine/values.js"); require("../engine/lexer.js"); require("../engine/parser.js"); require("../engine/evaluator.js"); for (const f of ["core", "math", "stat", "logic", "text", "lookup", "datetime", "info"]) require(`../engine/functions/${f}.js`);
-require("../engine/names.js"); require("../engine/shift.js");
+require("../engine/numfmt.js"); require("../engine/names.js"); require("../engine/shift.js");
 const E = globalThis.HyadeCalcEngine;
 const M = require("../ide/model.js");
 
@@ -156,6 +156,11 @@ cases("text functions", [
   ["SUM(LEN(Data!A1:A2))", 11], ["CONCAT(LEFT(Data!A1:A3,1))", "aBa"], ['UPPER(C1)&"!"', "HELLO!"], ['LEN(TRIM("  hi  "))', 2], ['LOWER(A4)', "x"],
 ]);
 
+cases("TEXT", [
+  ['TEXT(1234.5,"#,##0.00")', "1,234.50"], ['TEXT(0.256,"0%")', "26%"], ['TEXT(46357,"yyyy-mm-dd")', "2026-12-01"], ['TEXT("abc","0")', "abc"], ['TEXT(5,"000")', "005"], ['TEXT(TRUE,"0")', "TRUE"], ['TEXT(-1.5,"0.0")', "-1.5"], ['TEXT("12","0.00")', "12.00"],
+  ['TEXT(46357,"dddd d mmmm yyyy")', "Tuesday 1 December 2026"], ['TEXT(0.75,"h:mm AM/PM")', "6:00 PM"], ['TEXT(1234.5,"$#,##0.00")', "$1,234.50"], ['TEXT(A1,"0.0")', "1.0"], ['TEXT(A9,"0.0")', "0.0"], ['"Total: "&TEXT(SUM(B1:B3),"#,##0")', "Total: 60"],
+  ['TEXT(2.5,"0")', "3"], ['TEXT(1/3,"0.00")', "0.33"], ['TEXT(1234567,"0.0E+00")', "1.2E+06"], ["TEXT(1)", "#VALUE!"], ['TEXT(D1,"0")', "#N/A"],
+]);
 cases("lookup and reference", [
   ["VLOOKUP(3,Lookup!A1:C5,2,FALSE)", "three"], ["VLOOKUP(3,Lookup!A1:C5,3,0)", 30], ["VLOOKUP(9,Lookup!A1:C5,2,FALSE)", "#N/A"], ["VLOOKUP(2.5,Lookup!A1:C5,2)", "two"], ["VLOOKUP(0,Lookup!A1:C5,2)", "#N/A"], ["VLOOKUP(99,Lookup!A1:C5,2)", "five"],
   ["VLOOKUP(3,Lookup!A1:C5,4,FALSE)", "#REF!"], ["VLOOKUP(3,Lookup!A1:C5,0,FALSE)", "#VALUE!"], ['VLOOKUP("bob",Names!A1:B4,2,FALSE)', 200], ['VLOOKUP("c*",Names!A1:B4,2,FALSE)', 300], ["VLOOKUP(85,Grades!A1:B5,2,TRUE)", "B"], ["VLOOKUP(59,Grades!A1:B5,2)", "F"], ["VLOOKUP(100,Grades!A1:B5,2)", "A"],

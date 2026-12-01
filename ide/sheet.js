@@ -46,8 +46,9 @@
     if (document.activeElement !== nameBox) nameBox.value = single ? M.formatRef(anchor.r, anchor.c) : M.formatRange(sel);
     if (!G.editing && !barEditing) fx.value = G.cellText(wb.sheet(G.sheetIndex).get(anchor.r, anchor.c));
     refreshStats();
+    HC.emit("selection");
   };
-  G.onChange = () => { markDirty(); refreshHistory(); refreshStats(); };
+  G.onChange = () => { markDirty(); refreshHistory(); refreshStats(); HC.emit("selection"); };
   G.onEditText = (text, editing) => {
     if (editing) fx.value = text;
     else { const a = G.active(); fx.value = G.cellText(wb.sheet(G.sheetIndex).get(a.r, a.c)); }

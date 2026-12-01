@@ -83,4 +83,46 @@ test("history limit", () => {
 test("uniqueSheetName", () => {
   const wb = new M.Workbook([new M.Sheet("Sheet1"), new M.Sheet("Sheet2")]); assert.strictEqual(wb.uniqueSheetName(), "Sheet3");
 });
+test("styles: merge patches, clean empties, share ids", () => {
+  const wb = new M.Workbook();
+  assert.strictEqual(wb.styleId({}), 0); const a = wb.styleId({ b: true, c: "#f00" }), b = wb.styleId({ c: "#f00", b: 1 });
+  assert.strictEqual(a, b, "the same style has one id"); assert.deepStrictEqual(wb.style(a), { b: true, c: "#f00" });
+  assert.deepStrictEqual(M.mergeStyle({ b: true, i: true }, { b: false, u: true }), { i: true, u: true });
+  assert.deepStrictEqual(M.mergeStyle({ bd: { t: [1, null], l: [1, null] } }, { bd: { t: null, b: [2, "#000"] } }), { bd: { l: [1, null], b: [2, "#000"] } });
+  assert.deepStrictEqual(M.cleanStyle({ b: false, z: 0, nf: "", al: "c" }), { al: "c" });
+});
+test("format a range: one undo step, cells keep their content", () => {
+  const wb = new M.Workbook(); wb.edit(0, [{ r: 0, c: 0, cell: { v: 5 } }]);
+  wb.format(0, { r1: 0, c1: 0, r2: 1, c2: 1 }, { b: true });
+  assert.strictEqual(wb.sheet(0).get(0, 0).v, 5); assert.strictEqual(wb.style(wb.sheet(0).get(0, 0).s).b, true);
+  assert.ok(wb.sheet(0).get(1, 1) && wb.sheet(0).get(1, 1).v === undefined, "an empty cell holds just a style");
+  assert.strictEqual(wb.sheet(0).cells.size, 4);
+  wb.undo(); assert.strictEqual(wb.sheet(0).cells.size, 1); assert.strictEqual(wb.sheet(0).get(0, 0).s, undefined); assert.strictEqual(wb.sheet(0).get(0, 0).v, 5);
+  wb.redo(); assert.strictEqual(wb.sheet(0).cells.size, 4);
+});
+test("format toggles off and clears", () => {
+  const wb = new M.Workbook(); wb.format(0, { r1: 0, c1: 0, r2: 0, c2: 0 }, { b: true, i: true }); wb.format(0, { r1: 0, c1: 0, r2: 0, c2: 0 }, { b: false });
+  assert.deepStrictEqual(wb.style(wb.sheet(0).get(0, 0).s), { i: true });
+  wb.format(0, { r1: 0, c1: 0, r2: 0, c2: 0 }, { __clear: true }); assert.strictEqual(wb.sheet(0).cells.size, 0, "a cell with no content and no style is gone");
+});
+test("whole columns and rows keep a default style, inherited by new cells", () => {
+  const wb = new M.Workbook(); wb.edit(0, [{ r: 3, c: 1, cell: { v: "x" } }]);
+  wb.format(0, { r1: 0, c1: 1, r2: M.MAX_ROWS - 1, c2: 1 }, { fl: "#ff0" });
+  assert.strictEqual(wb.sheet(0).cells.size, 1, "no million cells are made"); assert.ok(wb.sheet(0).colStyles.get(1) > 0); assert.strictEqual(wb.style(wb.sheet(0).get(3, 1).s).fl, "#ff0");
+  wb.edit(0, [{ r: 50, c: 1, cell: { v: 7 } }]); assert.strictEqual(wb.style(wb.sheet(0).get(50, 1).s).fl, "#ff0", "typing in the column takes its style");
+  wb.edit(0, [{ r: 50, c: 2, cell: { v: 7 } }]); assert.strictEqual(wb.sheet(0).get(50, 2).s, undefined);
+  wb.undo(); wb.undo(); wb.undo(); assert.strictEqual(wb.sheet(0).colStyles.size, 0, "undo restores the column");
+  wb.format(0, { r1: 2, c1: 0, r2: 2, c2: M.MAX_COLS - 1 }, { b: true }); assert.ok(wb.sheet(0).rowStyles.get(2) > 0);
+});
+test("a huge area is refused, not built", () => {
+  const wb = new M.Workbook(); const r = wb.format(0, { r1: 0, c1: 0, r2: 99999, c2: 9 }, { b: true }); assert.ok(r.tooBig); assert.strictEqual(wb.sheet(0).cells.size, 0);
+});
+test("styles survive JSON, and old files without styles open", () => {
+  const wb = new M.Workbook(); wb.edit(0, [{ r: 0, c: 0, cell: { v: 1 } }]); wb.format(0, { r1: 0, c1: 0, r2: 0, c2: 1 }, { b: true, nf: "0.00" }); wb.format(0, { r1: 0, c1: 3, r2: M.MAX_ROWS - 1, c2: 3 }, { fl: "#abc" });
+  const json = JSON.parse(JSON.stringify(wb.toJSON())); assert.ok(Array.isArray(json.styles) && json.styles.length === 3);
+  const back = M.Workbook.fromJSON(json);
+  assert.deepStrictEqual(back.style(back.sheet(0).get(0, 0).s), { b: true, nf: "0.00" }); assert.strictEqual(back.style(back.sheet(0).colStyles.get(3)).fl, "#abc"); assert.strictEqual(back.sheet(0).get(0, 1).v, undefined);
+  const old = M.Workbook.fromJSON({ sheets: [{ name: "S", cells: { A1: { v: 1 } } }] }); assert.strictEqual(old.styles.length, 1);
+});
+test("sameCell sees a style change", () => { assert.ok(!M.sameCell({ v: 1 }, { v: 1, s: 2 })); assert.ok(M.sameCell({ v: 1, s: 2 }, { v: 1, s: 2 })); assert.ok(M.sameCell({ f: "A1", v: 3 }, { f: "A1" })); });
 console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);
