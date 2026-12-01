@@ -1,0 +1,81 @@
+// Formula text -> tokens. The stored form is always English with "." decimals and "," between
+// arguments; ";" is accepted between arguments too (and separates rows inside {...}).
+(function (root) {
+  "use strict";
+  const E = root.HyadeCalcEngine = root.HyadeCalcEngine || {};
+  class ParseError extends Error { constructor(message, pos) { super(message); this.pos = pos; } }
+
+  const CELL = /^(\$?)([A-Za-z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_.(])/;
+  const COLREF = /^(\$?)([A-Za-z]{1,3})(?=:\$?[A-Za-z])/;
+  const ROWREF = /^(\$?)(\d+)(?=:\$?\d)/;
+  const NUMBER = /^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/;
+  const IDENT = /^[A-Za-z_\\][A-Za-z0-9_.\\]*/;
+  const ERRLIT = /^#(NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|CIRC!|SPILL!)/i;
+
+  function lex(src) {
+    const toks = [], n = src.length;
+    let i = 0;
+    while (i < n) {
+      const ch = src[i], rest = () => src.slice(i);
+      if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") { i++; continue; }
+      if (ch === '"') {
+        let j = i + 1, s = "";
+        for (;;) {
+          if (j >= n) throw new ParseError("Unterminated text", i);
+          if (src[j] === '"') { if (src[j + 1] === '"') { s += '"'; j += 2; continue; } break; }
+          s += src[j++];
+        }
+        toks.push({ type: "str", value: s, pos: i }); i = j + 1; continue;
+      }
+      if (ch === "'") {
+        let j = i + 1, s = "";
+        for (;;) {
+          if (j >= n) throw new ParseError("Unterminated sheet name", i);
+          if (src[j] === "'") { if (src[j + 1] === "'") { s += "'"; j += 2; continue; } break; }
+          s += src[j++];
+        }
+        if (src[j + 1] !== "!") throw new ParseError("A sheet name must be followed by !", j);
+        toks.push({ type: "sheet", value: s, pos: i }); i = j + 2; continue;
+      }
+      if (ch === "#") {
+        const m = ERRLIT.exec(rest());
+        if (!m) throw new ParseError("Unknown error value", i);
+        toks.push({ type: "err", value: "#" + m[1].toUpperCase(), pos: i }); i += m[0].length; continue;
+      }
+      let m;
+      // the second half of A:C or 3:5
+      const prev = toks[toks.length - 1], prev2 = toks[toks.length - 2];
+      if (prev && prev.type === ":" && prev2 && prev2.type === "colref" && (m = /^(\$?)([A-Za-z]{1,3})(?![A-Za-z0-9_.(])/.exec(rest()))) { toks.push({ type: "colref", abs: !!m[1], col: E.colIndex(m[2]), pos: i }); i += m[0].length; continue; }
+      if (prev && prev.type === ":" && prev2 && prev2.type === "rowref" && (m = /^(\$?)(\d+)(?![\d.])/.exec(rest()))) { toks.push({ type: "rowref", abs: !!m[1], row: Number(m[2]) - 1, pos: i }); i += m[0].length; continue; }
+      if ((ch >= "0" && ch <= "9") || ch === "$") {
+        if ((m = ROWREF.exec(rest()))) { toks.push({ type: "rowref", abs: !!m[1], row: Number(m[2]) - 1, pos: i }); i += m[0].length; continue; }
+      }
+      if (ch === "$" || /[A-Za-z]/.test(ch)) {
+        if ((m = CELL.exec(rest()))) { toks.push({ type: "cell", absC: !!m[1], col: E.colIndex(m[2]), absR: !!m[3], row: Number(m[4]) - 1, pos: i }); i += m[0].length; continue; }
+        if ((m = COLREF.exec(rest()))) { toks.push({ type: "colref", abs: !!m[1], col: E.colIndex(m[2]), pos: i }); i += m[0].length; continue; }
+      }
+      if ((ch >= "0" && ch <= "9") || (ch === "." && /[0-9]/.test(src[i + 1] || ""))) {
+        m = NUMBER.exec(rest());
+        toks.push({ type: "num", value: Number(m[0]), pos: i }); i += m[0].length; continue;
+      }
+      if ((m = IDENT.exec(rest()))) {
+        const word = m[0], after = src[i + word.length];
+        if (after === "!") { toks.push({ type: "sheet", value: word, pos: i }); i += word.length + 1; continue; }
+        if (after === "(") { toks.push({ type: "fn", value: word.toUpperCase(), pos: i }); i += word.length + 1; toks.push({ type: "(", pos: i - 1 }); continue; }
+        const up = word.toUpperCase();
+        if (up === "TRUE" || up === "FALSE") toks.push({ type: "bool", value: up === "TRUE", pos: i });
+        else toks.push({ type: "name", value: word, pos: i });
+        i += word.length; continue;
+      }
+      const two = src.substr(i, 2);
+      if (two === "<=" || two === ">=" || two === "<>") { toks.push({ type: two, pos: i }); i += 2; continue; }
+      if ("+-*/^&=<>%:,;(){}".includes(ch)) { toks.push({ type: ch, pos: i }); i++; continue; }
+      throw new ParseError(`Unexpected "${ch}"`, i);
+    }
+    toks.push({ type: "end", pos: n });
+    return toks;
+  }
+
+  Object.assign(E, { ParseError, lex });
+  if (typeof module === "object" && module.exports) module.exports = E;
+})(typeof globalThis !== "undefined" ? globalThis : this);
