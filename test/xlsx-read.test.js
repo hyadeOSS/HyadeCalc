@@ -119,5 +119,15 @@ const eq = assert.deepStrictEqual;
     const { doc, report } = await R.read(bytes, {}), ms = Date.now() - t0;
     eq(report.cells, 1000001); eq(doc.sheets[0].cells.I100000.v, 800000); eq(doc.sheets[0].cells.J100000.v, "text 0"); console.log(`      1 000 000 cells (${Math.round(bytes.length / 1024)} KB zipped): ${ms} ms`); assert.ok(ms < 15000, ms + " ms");
   });
+  await test("validation: every kind of rule is read, with its messages and options", async () => {
+    const { wb, report } = await open("validation.xlsx"), v = wb.sheet(0).validations, V = globalThis.HyadeCalcValidation, at = (r, c) => V.ruleAt(v, r, c);
+    eq(at(0, 1).list, ["Yes", "No", "Maybe"]); eq(at(0, 1).input, { title: "Pick", msg: "Choose one" }); eq(at(0, 1).alert, { style: "stop", title: "Oops", msg: "Not in list" });
+    eq(at(1, 1).source, "$G$1:$G$3"); eq(at(1, 1).dropdown, false);
+    eq([at(3, 1).type, at(3, 1).op, at(3, 1).v1, at(3, 1).v2, at(3, 1).alert.style], ["whole", "between", 1, 10, "warning"]); eq(at(4, 1).range, { r1: 2, c1: 1, r2: 4, c2: 1 });
+    eq([at(0, 2).type, at(0, 2).op, at(0, 2).v1, at(0, 2).blank], ["decimal", "gt", "=A10", false]);
+    eq([at(1, 2).type, at(1, 2).op, typeof at(1, 2).v1, at(1, 2).alert.style], ["date", "gte", "number", "information"]);
+    eq([at(2, 2).type, at(2, 2).op, at(2, 2).v1], ["textLength", "lte", 5]); eq([at(3, 2).type, at(3, 2).v1], ["custom", "=COUNTIF($C$4:$C$9,C4)=1"]);
+    eq([at(0, 3).op, at(0, 3).alert], ["notBetween", undefined]); eq(report.lost.dataValidations, undefined);
+  });
   console.log(`\n${passed} passed${failed ? `, ${failed} FAILED` : ""}`); process.exitCode = failed ? 1 : 0;
 })();

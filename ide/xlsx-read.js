@@ -3,7 +3,7 @@
 // It keeps values, formulas, styles, number formats, sizes, merges, frozen panes, pictures and charts, and reports what it can't
 // keep (data validation, conditional formatting, tables, pivots, macros...). Pure: JSZip comes from the page (or the test).
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./xml.js"), require("./model.js"), globalThis.HyadeCalcEngine);    // load the engine first in tests
+  if (typeof module === "object" && module.exports) { require("./validation.js"); module.exports = factory(require("./xml.js"), require("./model.js"), globalThis.HyadeCalcEngine); }    // load the engine first in tests
   else root.HyadeCalcXlsxRead = factory(root.HyadeCalcXml, root.HyadeCalcModel, root.HyadeCalcEngine);
 })(typeof self !== "undefined" ? self : this, function (X, M, E) {
   "use strict";
@@ -239,7 +239,27 @@
     // what the sheet has that we can't keep
     const count = re => (text.match(re) || []).length;
     const add = (key, n) => { if (n) report.lost[key] = (report.lost[key] || 0) + n; };
-    add("dataValidations", count(/<dataValidation\b/g)); add("conditionalFormatting", count(/<conditionalFormatting\b/g)); add("hyperlinks", count(/<hyperlink\b/g)); add("tables", count(/<tablePart\b/g));
+    { // data validation rules
+      const V = (typeof globalThis !== "undefined" && globalThis.HyadeCalcValidation) || null;
+      const OP = { between: "between", notBetween: "notBetween", equal: "equal", notEqual: "notEqual", greaterThan: "gt", lessThan: "lt", greaterThanOrEqual: "gte", lessThanOrEqual: "lte" };
+      let skipped = 0;
+      for (const m of text.matchAll(/<dataValidation\b([^>]*?)(?:\/>|>([\s\S]*?)<\/dataValidation>)/g)) {
+        const a = quickAttrs(m[1]), body = m[2] || "", f1 = /<formula1>([\s\S]*?)<\/formula1>/.exec(body), f2 = /<formula2>([\s\S]*?)<\/formula2>/.exec(body);
+        const type = a.type; if (!V || !a.sqref || !["list", "whole", "decimal", "date", "textLength", "custom"].includes(type) || !f1) { skipped++; continue; }
+        const one = x => { const t0 = X.unescape(x).trim(); return /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(t0) ? Number(t0) : "=" + t0; };
+        const base = { type, blank: a.allowBlank === "1" || a.allowBlank === "true", dropdown: !(a.showDropDown === "1" || a.showDropDown === "true") };
+        if (a.showErrorMessage === "1" || a.showErrorMessage === "true") base.alert = { style: ["warning", "information"].includes(a.errorStyle) ? a.errorStyle : "stop", title: X.unescape(a.errorTitle || ""), msg: X.unescape(a.error || "") };
+        if ((a.showInputMessage === "1" || a.showInputMessage === "true") && (a.promptTitle || a.prompt)) base.input = { title: X.unescape(a.promptTitle || ""), msg: X.unescape(a.prompt || "") };
+        if (type === "list") {
+          const raw = X.unescape(f1[1]).trim(), lit = /^"([\s\S]*)"$/.exec(raw);
+          if (lit) base.list = lit[1].split(",").map(x => x.trim()).filter(Boolean); else base.source = raw.replace(/^=/, "");
+        } else if (type === "custom") base.v1 = "=" + X.unescape(f1[1]).trim().replace(/^=/, "");
+        else { base.op = OP[a.operator] || "between"; base.v1 = one(f1[1]); if (f2) base.v2 = one(f2[1]); }
+        for (const ref of a.sqref.split(/\s+/)) { const rg = M.parseRange(ref); if (!rg) { skipped++; continue; } const rule = V.clean({ ...base, range: rg }, M.MAX_ROWS, M.MAX_COLS); if (rule) sheet.validations.push(rule); else skipped++; }
+      }
+      if (skipped) report.lost.dataValidations = (report.lost.dataValidations || 0) + skipped;
+    }
+    add("conditionalFormatting", count(/<conditionalFormatting\b/g)); add("hyperlinks", count(/<hyperlink\b/g)); add("tables", count(/<tablePart\b/g));
     { // an AutoFilter on the sheet itself (not on a table): its block and the values left showing
       const af = /<autoFilter\b([^>]*?)(\/>|>([\s\S]*?)<\/autoFilter>)/.exec(tail);
       if (af) {

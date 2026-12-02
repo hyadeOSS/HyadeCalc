@@ -209,6 +209,13 @@
       }
     }
 
+    // Evaluate formula text as if it were in cell (s, r, c), with that cell holding `override` (for data validation)
+    evalWith(text, s, r, c, override) {
+      const comp = this._compile(text); if (!comp.ok) return ERR.NAME;
+      const env = this.ctx.env, get = env.getValue;
+      const ctx = { ...this.ctx, sheet: s, row: r, col: c, env: { ...env, getValue: (ss, rr, cc) => ss === s && rr === r && cc === c ? (override === undefined ? null : override) : get(ss, rr, cc) } };
+      try { return comp.run(ctx); } catch (error) { return ERR.VALUE; }
+    }
     _eval(id) {
       const f = this.formulas.get(id); if (!f) return;
       const cell = this.wb.sheets[f.s].get(f.r, f.c); if (!cell) return;

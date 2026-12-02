@@ -316,6 +316,7 @@
     ctx.strokeRect(sx1 + 0.5, sy1 + 0.5, sx2 - sx1 - 1, sy2 - sy1 - 1);
     ctx.lineWidth = 2.2;
     ctx.strokeRect(ab.x + 1, ab.y + 1, ab.x2 - ab.x - 2, ab.y2 - ab.y - 2);
+    { const b = listBtn(); if (b) { ctx.fillStyle = colors.head; ctx.fillRect(b.x, b.y, b.w, b.h); ctx.strokeStyle = colors.line; ctx.lineWidth = 1; ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1); ctx.fillStyle = colors.headText; ctx.beginPath(); ctx.moveTo(b.x + 4, b.y + b.h / 2 - 2); ctx.lineTo(b.x + b.w - 4, b.y + b.h / 2 - 2); ctx.lineTo(b.x + b.w / 2, b.y + b.h / 2 + 3); ctx.closePath(); ctx.fill(); } }
     ctx.restore();
   }
 
@@ -412,6 +413,15 @@
     if (w < 34 || h < 16) return null;
     return { x: x2 - 19, y: y2 - 19, w: 16, h: 16 };
   }
+  // the drop-down arrow of the active cell, when a list rule covers it
+  function listBtn() {
+    if (!G.listRuleAt || G.editing) return null;
+    const rule = G.listRuleAt(anchor.r, anchor.c); if (!rule) return null;
+    const b = boxOf(anchor.r, anchor.c), h = b.y2 - b.y; if (h < 16 || b.x2 - b.x < 34) return null;
+    return { x: b.x2 - 19, y: b.y + (h - 16) / 2, w: 16, h: 16 };
+  }
+  G.cellClientRect = (r, c) => { const b = boxOf(r, c), o = scroll.getBoundingClientRect(); return { left: o.left + b.x, right: o.left + b.x2, top: o.top + b.y, bottom: o.top + b.y2 }; };
+  G.listButtonRect = () => { const b = listBtn(); if (!b) return null; const o = scroll.getBoundingClientRect(); return { left: o.left + b.x, right: o.left + b.x + b.w, top: o.top + b.y, bottom: o.top + b.y + b.h }; };
   G.filterButtonRect = c => { const b = filterBtn(c); if (!b) return null; const o = scroll.getBoundingClientRect(); return { left: o.left + b.x, right: o.left + b.x + b.w, top: o.top + b.y, bottom: o.top + b.y + b.h }; };
 
   // ------------------------------------------------------------------ hit testing
@@ -451,6 +461,8 @@
     }
     if (G.editing && !commitEdit(0, 0)) { event.preventDefault(); return; }
     scroll.focus({ preventScroll: true });
+    { const lb = h.kind === "cell" && listBtn();
+      if (lb && p.x >= lb.x && p.x <= lb.x + lb.w && p.y >= lb.y && p.y <= lb.y + lb.h && G.onListButton) { event.preventDefault(); G.onListButton(); return; } }
     { const f = sheet().filter;
       if (f && h.kind === "cell" && h.r === f.r1 && h.c >= f.c1 && h.c <= f.c2) { const b = filterBtn(h.c); if (b && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h && G.onFilterButton) { event.preventDefault(); G.onFilterButton(h.c); return; } } }
     if (h.kind === "col-edge") { drag = { kind: "resize-col", c: h.c, start: event.clientX, before: sheet().cols.size(h.c) }; event.preventDefault(); return; }
@@ -541,6 +553,8 @@
     if (text !== original) {
       const parsed = G.inputToCell(text);
       if (parsed.error) { G.showEditError(parsed.error); editor.focus(); return false; }
+      const blocked = G.validate && G.validate(r, c, parsed, text);
+      if (blocked) { G.showEditError(blocked); editor.focus(); return false; }
       cell = styledCell(r, c, parsed);
     }
     G.editing = null; editor.classList.add("hidden"); editor.value = ""; G.editRefs = []; G.showEditError(null); G.hideSuggestions && G.hideSuggestions();
@@ -561,6 +575,8 @@
     if (text !== G.cellText(sheet().get(r, c))) {
       const parsed = G.inputToCell(text);
       if (parsed.error) { HC.toast("error", parsed.error); return false; }
+      const blocked = G.validate && G.validate(r, c, parsed, text);
+      if (blocked) { HC.toast("warn", blocked); return false; }
       G.wb.edit(G.sheetIndex, [{ r, c, cell: styledCell(r, c, parsed) }]); G.onChange();
     }
     invalidate(); G.onSelection(G.sel, anchor); return true;

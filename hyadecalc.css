@@ -367,3 +367,14 @@ select.field { width: 100%; }
 .filter-item .filter-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .filter-count { color: var(--text-2); font-style: normal; font-size: 11px; }
 .filter-foot { display: flex; justify-content: space-between; align-items: center; padding-top: 4px; }
+
+.val-dialog { width: min(480px, 94vw); }
+.val-fields { display: flex; flex-direction: column; gap: 10px; max-height: min(520px, 62vh); overflow: auto; padding-right: 4px; }
+.val-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.val-block { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; border-top: 1px solid var(--line, rgba(128, 128, 128, 0.2)); }
+.val-block > div { display: flex; flex-direction: column; gap: 6px; }
+textarea.field { min-height: 56px; resize: vertical; font: inherit; }
+.val-tip { position: fixed; z-index: 90; max-width: 260px; padding: 8px 10px; border-radius: var(--r-m); background: var(--surface-2); box-shadow: 0 6px 22px rgba(0, 0, 0, 0.25); font-size: 12px; display: flex; flex-direction: column; gap: 2px; pointer-events: none; }
+.val-tip.hidden { display: none; }
+.val-list { max-height: 240px; }
+.menu-item.active { background: var(--accent-soft); }

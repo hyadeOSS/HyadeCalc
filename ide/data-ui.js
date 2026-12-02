@@ -62,7 +62,8 @@
       },
       buttons: [{ label: t("hc.common.cancel", "Cancel"), value: null }, { label: t("hc.sort.do", "Sort"), primary: true, value: true }]
     });
-    if (result) { sortBy(keys.map(k => ({ c: k.c, desc: k.desc })), header, b); G.focus(); }
+    if (result) sortBy(keys.map(k => ({ c: k.c, desc: k.desc })), header, b);
+    setTimeout(() => G.focus(), 30);
   }
   D.sortDialog = sortDialog;
 

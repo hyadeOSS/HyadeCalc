@@ -47,11 +47,22 @@ if os.path.exists(f):
     fc = ws.auto_filter.filterColumn
     ok(len(fc) == 1 and fc[0].colId == 1 and list(fc[0].filters.filter) == ["3"], "filter column kept the value 3")
     ok(ws.row_dimensions[3].hidden and not ws.row_dimensions[2].hidden, "the filtered-out row is hidden")
+f = os.path.join(d, "rt-validation.xlsx")
+if os.path.exists(f):
+    ws = openpyxl.load_workbook(f).worksheets[0]
+    dv = {str(r.sqref): r for r in ws.data_validations.dataValidation}
+    ok(len(dv) == 8, f"{len(dv)} validation rules seen by openpyxl")
+    ok(dv["B1"].type == "list" and dv["B1"].formula1 == '"Yes,No,Maybe"' and dv["B1"].errorTitle == "Oops" and dv["B1"].promptTitle == "Pick", "list with messages")
+    ok(dv["B2"].formula1 == "$G$1:$G$3" and dv["B2"].showDropDown, "list from a range, arrow hidden")
+    ok(dv["B3:B5"].type == "whole" and dv["B3:B5"].operator in (None, "between") and dv["B3:B5"].formula2 == "10" and dv["B3:B5"].errorStyle == "warning", "whole number between, warning")
+    ok(dv["C1"].operator == "greaterThan" and dv["C1"].formula1 == "A10" and not dv["C1"].allow_blank, "decimal > formula")
+    ok(dv["C4"].type == "custom" and dv["C4"].formula1 == "COUNTIF($C$4:$C$9,C4)=1", "custom formula")
+    ok(not dv["D1"].showErrorMessage, "no error alert kept")
 # LibreOffice: open, recalc and convert to CSV and PDF
 soffice = subprocess.run("which soffice libreoffice", shell=True, capture_output=True, text=True).stdout.split()
 if soffice:
     out = tempfile.mkdtemp()
-    for n in ["rt-basic.xlsx", "rt-styles.xlsx", "rt-objects.xlsx", "hostile.xlsx"]:
+    for n in ["rt-basic.xlsx", "rt-styles.xlsx", "rt-objects.xlsx", "rt-validation.xlsx", "hostile.xlsx"]:
         p = os.path.join(d, n)
         if not os.path.exists(p): continue
         for fmt in ("csv", "pdf"):

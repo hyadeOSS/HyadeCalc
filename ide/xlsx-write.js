@@ -167,6 +167,25 @@
     }
     const merges = sh.merges || [];
     if (merges.length) out += `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${ref(m[0], m[1])}:${ref(m[2], m[3])}"/>`).join("")}</mergeCells>`;
+    if ((sh.validations || []).length) {
+      const OPX = { between: "between", notBetween: "notBetween", equal: "equal", notEqual: "notEqual", gt: "greaterThan", lt: "lessThan", gte: "greaterThanOrEqual", lte: "lessThanOrEqual" };
+      const rules = sh.validations.slice(0, 500).map(v => {
+        const rg = v.range, sq = rg.r1 === rg.r2 && rg.c1 === rg.c2 ? ref(rg.r1, rg.c1) : `${ref(rg.r1, rg.c1)}:${ref(rg.r2, rg.c2)}`;
+        let attrs = `type="${v.type}"`;
+        if (v.type !== "list" && v.type !== "custom" && v.op && v.op !== "between") attrs += ` operator="${OPX[v.op]}"`;
+        if (v.alert) attrs += ` errorStyle="${v.alert.style === "stop" ? "stop" : v.alert.style}" showErrorMessage="1"` + (v.alert.title ? ` errorTitle="${escA(v.alert.title)}"` : "") + (v.alert.msg ? ` error="${escA(v.alert.msg)}"` : "");
+        if (v.blank !== false) attrs += ' allowBlank="1"';
+        if (v.input) attrs += ` showInputMessage="1"` + (v.input.title ? ` promptTitle="${escA(v.input.title)}"` : "") + (v.input.msg ? ` prompt="${escA(v.input.msg)}"` : "");
+        if (v.type === "list" && v.dropdown === false) attrs += ' showDropDown="1"';
+        const f = x => typeof x === "string" ? x.replace(/^=/, "") : String(x);
+        let body;
+        if (v.type === "list") body = `<formula1>${v.list ? esc('"' + v.list.join(",").replace(/"/g, '""') + '"') : esc(v.source)}</formula1>`;
+        else if (v.type === "custom") body = `<formula1>${esc(f(v.v1))}</formula1>`;
+        else body = `<formula1>${esc(f(v.v1))}</formula1>` + (v.v2 !== undefined ? `<formula2>${esc(f(v.v2))}</formula2>` : "");
+        return `<dataValidation ${attrs} sqref="${sq}">${body}</dataValidation>`;
+      });
+      out += `<dataValidations count="${rules.length}">${rules.join("")}</dataValidations>`;
+    }
     out += pp.options + pp.margins + pp.setup + pp.hf;
     void idx;
     if (hasDrawing) out += '<drawing r:id="rId1"/>';
