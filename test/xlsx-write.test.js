@@ -14,7 +14,7 @@ const eq = assert.deepStrictEqual;
 const roundTrip = async (doc) => { const { bytes, report } = await W.write(doc, { JSZip }); const back = await R.read(bytes, { locale: "en" }); return { bytes, report, back, wb: M.Workbook.fromJSON(back.doc, E.Engine) }; };
 
 (async () => {
-  for (const name of ["basic.xlsx", "styles.xlsx", "layout.xlsx", "objects.xlsx", "date1904.xlsx", "validation.xlsx", "conditional.xlsx", "tables.xlsx"]) {
+  for (const name of ["basic.xlsx", "styles.xlsx", "layout.xlsx", "objects.xlsx", "date1904.xlsx", "validation.xlsx", "conditional.xlsx", "tables.xlsx", "sparklines.xlsx"]) {
     await test(`round trip ${name}: reader → writer → reader gives the same workbook`, async () => {
       const { doc } = await R.read(fx(name), { locale: "en" });
       const a = M.Workbook.fromJSON(doc, E.Engine), { bytes, back, report } = await roundTrip(doc), b = M.Workbook.fromJSON(back.doc, E.Engine);
@@ -22,7 +22,7 @@ const roundTrip = async (doc) => { const { bytes, report } = await W.write(doc, 
       eq(b.sheets.map(s => s.name), a.sheets.map(s => s.name));
       for (let i = 0; i < a.sheets.length; i++) {
         const sa = a.sheets[i], sb = b.sheets[i];
-        eq(sb.merges, sa.merges, "merges"); eq(sb.freeze, sa.freeze, "freeze"); eq(sb.validations, sa.validations, "validation rules"); eq(sb.condFormats, sa.condFormats, "conditional formats"); eq(sb.tables.map(t => ({ ...t, id: "" })), sa.tables.map(t => ({ ...t, id: "" })), "tables"); eq(sb.filter, sa.filter, "filter");
+        eq(sb.merges, sa.merges, "merges"); eq(sb.freeze, sa.freeze, "freeze"); eq(sb.validations, sa.validations, "validation rules"); eq(sb.condFormats, sa.condFormats, "conditional formats"); eq(sb.tables.map(t => ({ ...t, id: "" })), sa.tables.map(t => ({ ...t, id: "" })), "tables"); eq(sb.filter, sa.filter, "filter"); const norm = l => l.map(x => ({ ...x, id: "" })).sort((p, q) => p.cell.r - q.cell.r); eq(norm(sb.sparklines), norm(sa.sparklines), "sparklines");
         const ja = sa.toJSON(), jb = sb.toJSON();
         eq(Object.keys(jb.cells).sort(), Object.keys(ja.cells).sort(), "same cells");
         for (const k of Object.keys(ja.cells)) {

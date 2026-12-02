@@ -277,6 +277,16 @@
     void idx;
     if (hasDrawing) out += '<drawing r:id="rId1"/>';
     if (tableRids && tableRids.length) out += `<tableParts count="${tableRids.length}">${tableRids.map(r => `<tablePart r:id="${r}"/>`).join("")}</tableParts>`;
+    if ((sh.sparklines || []).length) {
+      const argb = c => "FF" + c.replace("#", "").toUpperCase(), groups = new Map();
+      for (const sp of sh.sparklines) { const key = [sp.kind, sp.color, sp.negColor, !!sp.markers].join("|"); (groups.get(key) || groups.set(key, []).get(key)).push(sp); }
+      const sheetName = opts.sheetNames ? opts.sheetNames[idx] : "Sheet1", qn = n => /^[A-Za-z_][A-Za-z0-9_.]*$/.test(n) ? n : "'" + n.replace(/'/g, "''") + "'";
+      const xml = [...groups.values()].map(list => {
+        const f = list[0], type = f.kind === "column" ? ' type="column"' : f.kind === "winloss" ? ' type="stacked"' : "";
+        return `<x14:sparklineGroup${type} displayEmptyCellsAs="gap"${f.markers ? ' markers="1"' : ""}><x14:colorSeries rgb="${argb(f.color)}"/><x14:colorNegative rgb="${argb(f.negColor)}"/><x14:colorAxis rgb="FF000000"/><x14:colorMarkers rgb="${argb(f.color)}"/><x14:colorFirst rgb="${argb(f.color)}"/><x14:colorLast rgb="${argb(f.color)}"/><x14:colorHigh rgb="${argb(f.color)}"/><x14:colorLow rgb="${argb(f.negColor)}"/><x14:sparklines>${list.map(sp => { const g = sp.range, rg = `${qn(g.sheet || sheetName)}!$${colName(g.c1)}$${g.r1 + 1}:$${colName(g.c2)}$${g.r2 + 1}`; return `<x14:sparkline><xm:f>${esc(rg)}</xm:f><xm:sqref>${ref(sp.cell.r, sp.cell.c)}</xm:sqref></x14:sparkline>`; }).join("")}</x14:sparklines></x14:sparklineGroup>`;
+      }).join("");
+      out += `<extLst><ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:sparklineGroups xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">${xml}</x14:sparklineGroups></ext></extLst>`;
+    }
     return out + "</worksheet>";
   }
 
@@ -364,7 +374,7 @@
     const strings = { map: new Map(), list: [], count: 0 }, styles = [{}].concat((doc.styles || []).slice(1));
     const overrides = [], types = new Set(), sheetRels = [];
     const flatTables = []; sheets.forEach((x, k) => { for (const tb of x.tables || []) flatTables.push({ name: tb.name, sheetIndex: k, range: tb.range }); });
-    const dxfList = [], dxfMap = new Map(), sheetOpts = { ...options, structured: (text, sheetIdx, row, col) => normalizeStructured(text, flatTables, { sheetIndex: sheetIdx, row, col }), dxfId: st => { const key = JSON.stringify(st); let id = dxfMap.get(key); if (id === undefined) { id = dxfList.length; dxfList.push(st); dxfMap.set(key, id); } return id; } };
+    const dxfList = [], dxfMap = new Map(), sheetOpts = { ...options, sheetNames: names, structured: (text, sheetIdx, row, col) => normalizeStructured(text, flatTables, { sheetIndex: sheetIdx, row, col }), dxfId: st => { const key = JSON.stringify(st); let id = dxfMap.get(key); if (id === undefined) { id = dxfList.length; dxfList.push(st); dxfMap.set(key, id); } return id; } };
     let imageN = 0, chartN = 0, drawingN = 0, tableN = 0;
     const getRangeFor = home => rg => { const sh = sheets.find((s, i) => names[i] === (rg.sheet || home)) || sheets.find(s => s.name === (rg.sheet || home)); const out = []; for (let r = rg.r1; r <= rg.r2; r++) { const row = []; for (let c = rg.c1; c <= rg.c2; c++) { const x = sh && sh.cells && sh.cells[ref(r, c)]; row.push(x && x.v !== undefined ? x.v : null); } out.push(row); } return out; };
 

@@ -3,7 +3,7 @@
 // It keeps values, formulas, styles, number formats, sizes, merges, frozen panes, pictures and charts, and reports what it can't
 // keep (data validation, conditional formatting, tables, pivots, macros...). Pure: JSZip comes from the page (or the test).
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) { require("./validation.js"); require("../engine/condfmt.js"); module.exports = factory(require("./xml.js"), require("./model.js"), globalThis.HyadeCalcEngine); }    // load the engine first in tests
+  if (typeof module === "object" && module.exports) { require("./validation.js"); require("../engine/condfmt.js"); require("../engine/sparkline.js"); module.exports = factory(require("./xml.js"), require("./model.js"), globalThis.HyadeCalcEngine); }    // load the engine first in tests
   else root.HyadeCalcXlsxRead = factory(root.HyadeCalcXml, root.HyadeCalcModel, root.HyadeCalcEngine);
 })(typeof self !== "undefined" ? self : this, function (X, M, E) {
   "use strict";
@@ -353,7 +353,23 @@
       const af = /<autoFilter\b([^>]*?)(\/>|>([\s\S]*?)<\/autoFilter>)/.exec(tail);
       if (af) { const f = readAutoFilter(af[1], af[3] || "", report); if (f) { sheet.filter = f; for (let r = f.r1 + 1; r <= f.r2; r++) sheet.rows.hid.delete(r); } else report.lost.autoFilters = (report.lost.autoFilters || 0) + 1; }
     }
-        add("protectedSheets", count(/<sheetProtection\b/g)); add("sparklines", count(/<x14:sparklineGroup\b/g)); add("groupedRows", count(/outlineLevel=/g) ? 1 : 0);
+        { // sparklines (an x14 extension of the worksheet)
+      const SPk = (typeof globalThis !== "undefined" && globalThis.HyadeCalcSparkline) || null; let skipped = 0;
+      for (const g of text.matchAll(/<x14:sparklineGroup\b([^>]*)>([\s\S]*?)<\/x14:sparklineGroup>/g)) {
+        const a = quickAttrs(g[1]), body = g[2], kind = a.type === "column" ? "column" : a.type === "stacked" ? "winloss" : "line";
+        const col = tag => { const m = new RegExp("<x14:" + tag + "\\b([^>]*?)\\/?>").exec(body); return m ? colorOf({ attrs: quickAttrs(m[1]) }, ctx.theme) : null; };
+        const base = { kind, color: col("colorSeries") || "#4c8dff", negColor: col("colorNegative") || "#e5484d", markers: a.markers === "1" || a.markers === "true" || undefined, axis: a.displayXAxis === "1" || a.minAxisType === "custom" ? undefined : undefined };
+        for (const sk of body.matchAll(/<x14:sparkline>([\s\S]*?)<\/x14:sparkline>/g)) {
+          const f = /<xm:f>([\s\S]*?)<\/xm:f>/.exec(sk[1]), q = /<xm:sqref>([\s\S]*?)<\/xm:sqref>/.exec(sk[1]); if (!f || !q || !SPk) { skipped++; continue; }
+          const ref = X.unescape(f[1]).trim(), bang = ref.lastIndexOf("!"), shName = bang < 0 ? null : ref.slice(0, bang).replace(/^'|'$/g, "").replace(/''/g, "'"), rg = M.parseRange((bang < 0 ? ref : ref.slice(bang + 1)).split("$").join("")), cell = M.parseRef(X.unescape(q[1]).trim().split("$").join(""));
+          if (!rg || !cell) { skipped++; continue; }
+          const spark = SPk.clean({ ...base, id: "x", cell: { r: cell.r, c: cell.c }, range: { ...rg, ...(shName && shName.toLowerCase() !== sheet.name.toLowerCase() ? { sheet: shName } : {}) } }, M.MAX_ROWS, M.MAX_COLS);
+          if (spark) { spark.id = "sp" + (sheet.sparklines.length + 1); sheet.sparklines.push(spark); } else skipped++;
+        }
+      }
+      if (skipped) report.lost.sparklines = (report.lost.sparklines || 0) + skipped;
+    }
+    add("protectedSheets", count(/<sheetProtection\b/g));  add("groupedRows", count(/outlineLevel=/g) ? 1 : 0);
     return { defCol, defRow };
   }
 

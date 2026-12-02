@@ -89,6 +89,7 @@
       for (let i = 0; i < list.length; i += 3) { const res = cfm && cfm.get(list[i] * MAX_COLS + list[i + 1]); if (res && res.hideValue) continue; paintCell(ctx, sheet, list[i], list[i + 1], list[i + 2], pg.c2, box(list[i], list[i + 1]), target, s, res && res.style); }
       for (const mm of mv) { const top0 = sheet.get(mm.r1, mm.c1); if (top0) paintCell(ctx, sheet, mm.r1, mm.c1, top0, pg.c2, box(0, 0, mm), { ctx, colors: INK, spill: false }, s); }
       ctx.restore();
+      for (const sp of sheet.sparklines || []) { const r = sp.cell.r, c = sp.cell.c; if (r >= a && r <= b && c >= pg.c1 && c <= pg.c2 && window.HyadeCalcSparkline) { const bx = box(r, c); ctx.save(); ctx.translate(bx.x, bx.y); ctx.scale(s, s); G.drawSparkline(ctx, sheet, sp, { x: 0, y: 0, x2: (bx.x2 - bx.x) / s, y2: (bx.y2 - bx.y) / s }, { axis: "#888" }); ctx.restore(); } }
       // pictures and charts that sit on this part of the page
       for (const o of sheet.objects) {
         const ox = xOf(o.c) + o.dx * s, oy = yOf(o.r) + o.dy * s, ow = o.w * s, oh = o.h * s;

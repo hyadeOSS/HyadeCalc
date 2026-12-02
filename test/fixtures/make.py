@@ -131,4 +131,14 @@ ws.add_table("A1:D5", {"name": "Sales", "style": "Table Style Medium 7", "total_
 ws.write("G1", "Sum"); ws.write_formula("H1", "=SUM(Sales[Qty])")
 ws.add_table("A10:B13", {"name": "Plain", "style": "Table Style Medium 3", "autofilter": True, "banded_rows": False, "columns": [{"header": "A"}, {"header": "B"}], "data": [[1, 2], [3, 4], [5, 6]]})
 wb.close()
+# ---------------------------------------------------------------- sparklines
+wb = xlsxwriter.Workbook(path("sparklines.xlsx"))
+ws = wb.add_worksheet("Spark")
+data = [[1, 3, 2, 5, 4], [5, 4, -3, 2, 1], [2, 2, -2, 3, -4]]
+for r, row in enumerate(data):
+    for c, v in enumerate(row): ws.write(r, c, v)
+ws.add_sparkline("F1", {"range": "Spark!A1:E1", "type": "line", "series_color": "#1F77B4", "markers": True})
+ws.add_sparkline("F2", {"range": "Spark!A2:E2", "type": "column", "series_color": "#2CA02C", "negative_color": "#D62728"})
+ws.add_sparkline("F3", {"range": "Spark!A3:E3", "type": "win_loss", "series_color": "#9467BD"})
+wb.close()
 print("fixtures written")

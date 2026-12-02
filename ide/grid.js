@@ -169,6 +169,14 @@
   // the box of a cell on screen; a merged block is one box
   const boxOf = (r, c) => { const m = sheet().mergeAt(r, c), r1 = m ? m.r1 : r, r2 = m ? m.r2 : r, c1 = m ? m.c1 : c, c2 = m ? m.c2 : c; return { x: colX(c1), y: rowY(r1), x2: colRight(c2), y2: rowBottom(r2) }; };
 
+  // the values a sparkline reads, and drawing it into a cell box
+  G.sparkValues = (sh, sp) => {
+    const src = sp.range.sheet ? G.wb.sheets.find(x => x.name.toLowerCase() === sp.range.sheet.toLowerCase()) : sh; if (!src) return [];
+    const g = sp.range; if ((g.r2 - g.r1 + 1) * (g.c2 - g.c1 + 1) > 5000) return [];
+    return window.HyadeCalcSparkline.series(sp, (r, c) => { const x = src.get(r, c); return x ? x.v : null; });
+  };
+  G.drawSparkline = (ctx, sh, sp, box, colors) => window.HyadeCalcSparkline.draw(ctx, sp, G.sparkValues(sh, sp), box, colors || { axis: screenColors().headText || "#888" });
+
   // ------------------------------------------------------------------ conditional formatting
   const CF = window.HyadeCalcCondFmt;
   G.cfResolver = sh => {
@@ -393,6 +401,11 @@
     for (let i = 0; i < list.length; i += 3) { const r = list[i], c = list[i + 1]; if (r >= ra && r <= rb && c >= ca && c <= cb) { const res = cfm && cfm.get(r * MAX_COLS + c); if (res && res.hideValue) continue; drawCell(sh, r, c, list[i + 2], cb, null, undefined, res && res.style); } }
     for (const m of mv) { const top = sh.get(m.r1, m.c1); if (top) drawCell(sh, m.r1, m.c1, top, cb, boxOf(m.r1, m.c1)); }
 
+    // sparklines
+    if (sh.sparklines.length && window.HyadeCalcSparkline) for (const sp of sh.sparklines) {
+      const r = sp.cell.r, c = sp.cell.c; if (r < ra || r > rb || c < ca || c > cb) continue;
+      G.drawSparkline(ctx, sh, sp, boxOf(r, c));
+    }
     // the references of the formula being edited, each in its own colour
     if (G.editing && G.editRefs.length) {
       ctx.lineWidth = 2;

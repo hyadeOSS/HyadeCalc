@@ -243,7 +243,7 @@
   }
 
   class Sheet {
-    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; this.objects = []; this.page = null; this.filter = null; this.validations = []; this.condFormats = []; this.pivots = []; this.tables = []; }
+    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; this.objects = []; this.page = null; this.filter = null; this.validations = []; this.condFormats = []; this.pivots = []; this.tables = []; this.sparklines = []; }
     get(r, c) { return this.cells.get(key(r, c)) || null; }
     // a cell exists while it holds a value, a formula or a style
     set(r, c, cell) { if (cell == null || (cell.v == null && cell.f == null && !cell.s)) this.cells.delete(key(r, c)); else this.cells.set(key(r, c), cell); }
@@ -280,6 +280,7 @@
       if (this.condFormats.length) o.condFormats = this.condFormats;
       if (this.pivots.length) o.pivots = this.pivots;
       if (this.tables.length) o.tables = this.tables;
+      if (this.sparklines.length) o.sparklines = this.sparklines;
       return o;
     }
     static fromJSON(o) {
@@ -300,6 +301,8 @@
       if (CF && Array.isArray(o.condFormats)) o.condFormats.slice(0, 500).forEach((x, i) => { const c = CF.clean({ ...x, id: x.id || "cf" + (i + 1) }, MAX_ROWS, MAX_COLS); if (c) sheet.condFormats.push(c); });
       const PV = (typeof globalThis !== "undefined" && globalThis.HyadeCalcPivot) || null;
       if (PV && Array.isArray(o.pivots)) o.pivots.slice(0, 100).forEach((x, i) => { const c = PV.clean({ ...x, id: x.id || "p" + (i + 1) }, MAX_ROWS, MAX_COLS); if (c) sheet.pivots.push(c); });
+      const SP = (typeof globalThis !== "undefined" && globalThis.HyadeCalcSparkline) || null;
+      if (SP && Array.isArray(o.sparklines)) o.sparklines.slice(0, 2000).forEach((x, i) => { const c = SP.clean({ ...x, id: x.id || "sp" + (i + 1) }, MAX_ROWS, MAX_COLS); if (c) sheet.sparklines.push(c); });
       if (Array.isArray(o.tables)) for (const x of o.tables.slice(0, 200)) { const c = cleanTable(x); if (c) sheet.tables.push(c); }
       if (V && Array.isArray(o.validations)) for (const v of o.validations.slice(0, 500)) { const c = V.clean(v, MAX_ROWS, MAX_COLS); if (c) sheet.validations.push(c); }
       return sheet;
@@ -310,7 +313,7 @@
   // A group is one user action: { cells: [{ sheet, r, c, before, after }], sizes: [{ sheet, axis, index, before, after }] }.
   class History {
     constructor(limit) { this.limit = limit || 500; this.undoStack = []; this.redoStack = []; }
-    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length) && !(group.merges && group.merges.length) && !(group.freezes && group.freezes.length) && !(group.objects && group.objects.length) && !group.struct && !(group.hides && group.hides.length) && !(group.filters && group.filters.length) && !(group.validations && group.validations.length) && !(group.condFormats && group.condFormats.length) && !(group.pivots && group.pivots.length) && !(group.tables && group.tables.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
+    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length) && !(group.merges && group.merges.length) && !(group.freezes && group.freezes.length) && !(group.objects && group.objects.length) && !group.struct && !(group.hides && group.hides.length) && !(group.filters && group.filters.length) && !(group.validations && group.validations.length) && !(group.condFormats && group.condFormats.length) && !(group.pivots && group.pivots.length) && !(group.tables && group.tables.length) && !(group.sparklines && group.sparklines.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
     canUndo() { return this.undoStack.length > 0; }
     canRedo() { return this.redoStack.length > 0; }
     undo() { const g = this.undoStack.pop(); if (g) this.redoStack.push(g); return g || null; }
@@ -511,6 +514,7 @@
       for (const h of group.hides || []) this.sheets[h.sheet][h.axis].setHidden(h.index, undo ? h.before : h.after);
       if ((group.hides || []).length && this.engine && this.engine.volatile && this.engine.volatile.size) this.engine.update([]);
       for (const tg of group.tables || []) { this.sheets[tg.sheet].tables = JSON.parse(JSON.stringify(undo ? tg.before : tg.after)); this.dataRev++; tableChanged = true; }
+      for (const sg of group.sparklines || []) this.sheets[sg.sheet].sparklines = JSON.parse(JSON.stringify(undo ? sg.before : sg.after));
       for (const pg of group.pivots || []) this.sheets[pg.sheet].pivots = JSON.parse(JSON.stringify(undo ? pg.before : pg.after));
       for (const cg of group.condFormats || []) { this.sheets[cg.sheet].condFormats = JSON.parse(JSON.stringify(undo ? cg.before : cg.after)); this.dataRev++; }
       for (const vg of group.validations || []) this.sheets[vg.sheet].validations = JSON.parse(JSON.stringify(undo ? vg.before : vg.after));
@@ -646,6 +650,15 @@
       const by = new Map(); for (const e of edits) { if (!by.has(e.sheet)) by.set(e.sheet, []); by.get(e.sheet).push({ r: e.r, c: e.c, cell: { ...this.sheets[e.sheet].get(e.r, e.c), f: e.f } }); }
       for (const [si, list] of by) this.edit(si, list.map(x => { const c = { ...x.cell }; delete c.fn; return { ...x, cell: c }; }));
     }
+    // ---- sparklines (the whole list of a sheet is replaced and undone together)
+    setSparklines(sheetIndex, list) {
+      const sheet = this.sheets[sheetIndex], SP = (typeof globalThis !== "undefined" && globalThis.HyadeCalcSparkline) || null;
+      const after = (list || []).map((x, i) => SP ? SP.clean({ ...x, id: x.id || "sp" + (i + 1) }, MAX_ROWS, MAX_COLS) : x).filter(Boolean), before = sheet.sparklines;
+      if (JSON.stringify(before) === JSON.stringify(after)) return false;
+      sheet.sparklines = JSON.parse(JSON.stringify(after));
+      this.history.push({ cells: [], sizes: [], sparklines: [{ sheet: sheetIndex, before: JSON.parse(JSON.stringify(before)), after }] });
+      return true;
+    }
     // ---- sorting: rows of a block are rearranged by one or more columns. keys: [{ c, desc }]. Formulas move with their row.
     // Returns { ok, error } where error is "merged" | "nothing" | "keys".
     sortRange(sheetIndex, range, keys, hasHeader) {
@@ -727,7 +740,7 @@
       const sh = this.sheets[si];
       return {
         sheet: si, cells: new Map(sh.cells), rows: sh.rows.snapshot(), cols: sh.cols.snapshot(), colStyles: new Map(sh.colStyles), rowStyles: new Map(sh.rowStyles),
-        merges: sh.merges.map(m => ({ ...m })), freeze: { ...sh.freeze }, page: sh.page ? JSON.parse(JSON.stringify(sh.page)) : null, filter: sh.filter ? JSON.parse(JSON.stringify(sh.filter)) : null, validations: JSON.parse(JSON.stringify(sh.validations)), condFormats: JSON.parse(JSON.stringify(sh.condFormats)), pivots: JSON.parse(JSON.stringify(sh.pivots)), tables: JSON.parse(JSON.stringify(sh.tables)),
+        merges: sh.merges.map(m => ({ ...m })), freeze: { ...sh.freeze }, page: sh.page ? JSON.parse(JSON.stringify(sh.page)) : null, filter: sh.filter ? JSON.parse(JSON.stringify(sh.filter)) : null, validations: JSON.parse(JSON.stringify(sh.validations)), condFormats: JSON.parse(JSON.stringify(sh.condFormats)), pivots: JSON.parse(JSON.stringify(sh.pivots)), tables: JSON.parse(JSON.stringify(sh.tables)), sparklines: JSON.parse(JSON.stringify(sh.sparklines)),
         objects: this.sheets.map(x => x.objects.map(o => cloneObject(o))), ext: []
       };
     }
@@ -735,7 +748,7 @@
       const others = snap.ext;
       const sh = this.sheets[snap.sheet];
       sh.cells = new Map(snap.cells); sh.rows.restore(snap.rows); sh.cols.restore(snap.cols); sh.colStyles = new Map(snap.colStyles); sh.rowStyles = new Map(snap.rowStyles);
-      sh.merges = snap.merges.map(m => ({ ...m })); sh.freeze = { ...snap.freeze }; sh.page = snap.page ? JSON.parse(JSON.stringify(snap.page)) : null; sh.filter = snap.filter ? JSON.parse(JSON.stringify(snap.filter)) : null; sh.validations = JSON.parse(JSON.stringify(snap.validations || [])); sh.condFormats = JSON.parse(JSON.stringify(snap.condFormats || [])); sh.pivots = JSON.parse(JSON.stringify(snap.pivots || [])); sh.tables = JSON.parse(JSON.stringify(snap.tables || []));
+      sh.merges = snap.merges.map(m => ({ ...m })); sh.freeze = { ...snap.freeze }; sh.page = snap.page ? JSON.parse(JSON.stringify(snap.page)) : null; sh.filter = snap.filter ? JSON.parse(JSON.stringify(snap.filter)) : null; sh.validations = JSON.parse(JSON.stringify(snap.validations || [])); sh.condFormats = JSON.parse(JSON.stringify(snap.condFormats || [])); sh.pivots = JSON.parse(JSON.stringify(snap.pivots || [])); sh.tables = JSON.parse(JSON.stringify(snap.tables || [])); sh.sparklines = JSON.parse(JSON.stringify(snap.sparklines || []));
       snap.objects.forEach((list, i) => { this.sheets[i].objects = list.map(o => cloneObject(o)); }); this.objRev++;
       for (const [j, key, cell] of others) this.sheets[j].cells.set(key, cell);
     }
@@ -795,6 +808,16 @@
       // frozen panes
       const fkey = rows ? "rows" : "cols";
       if (sh.freeze[fkey]) { const f = sh.freeze[fkey]; sh.freeze[fkey] = del ? Math.max(0, f - Math.max(0, Math.min(f, end + 1) - index)) : (index < f ? f + count : f); }
+      // sparklines: the cell they sit in and the data they read
+      this.sheets.forEach((other, j) => {
+        if (!other.sparklines.length || !R || !R.restructureRange) return;
+        other.sparklines = other.sparklines.map(sp => {
+          let cellAt = sp.cell, range = sp.range;
+          if (other === sh) { const one = R.restructureRange({ r1: cellAt.r, c1: cellAt.c, r2: cellAt.r, c2: cellAt.c }, axisName, kind, index, count); cellAt = one ? { r: one.r1, c: one.c1 } : null; }
+          if (range.sheet ? range.sheet.toLowerCase() === sh.name.toLowerCase() : other === sh) range = R.restructureRange(range, axisName, kind, index, count);
+          return cellAt && range ? { ...sp, cell: cellAt, range } : null;
+        }).filter(Boolean);
+      });
       // tables follow their cells (inserting inside one grows it, deleting its header removes it)
       if (sh.tables.length && R && R.restructureRange) sh.tables = sh.tables.map(tb => { const nr = R.restructureRange(tb.range, axisName, kind, index, count); if (!nr) return null; const need = (tb.header ? 1 : 0) + (tb.total ? 1 : 0); if (nr.r2 - nr.r1 < need) return null; if (tb.header && axisName === "rows" && kind === "delete" && index <= tb.range.r1 && index + count > tb.range.r1) return null; return { ...tb, range: nr }; }).filter(Boolean);
       // pivot tables: their result block and the data they read

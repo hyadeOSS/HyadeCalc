@@ -149,5 +149,10 @@ const eq = assert.deepStrictEqual;
     assert.ok(cell(wb, 0, "D2").f.includes("#This Row")); eq(cell(wb, 0, "D2").v, 6); eq(cell(wb, 0, "D4").v, 900);
     eq(wb.sheet(0).filter, { r1: 0, c1: 0, r2: 3, c2: 3, cols: {} }, "the first table's own filter (a sheet has one)");
   });
+  await test("sparklines: type, colours, markers and data are read", async () => {
+    const { wb, report } = await open("sparklines.xlsx"), sp = wb.sheet(0).sparklines.slice().sort((a, b) => a.cell.r - b.cell.r);
+    eq(report.lost.sparklines, undefined); eq(sp.map(x => x.kind), ["line", "column", "winloss"]); eq(sp.map(x => [x.cell.r, x.cell.c]), [[0, 5], [1, 5], [2, 5]]);
+    eq([sp[0].color, sp[0].markers, sp[1].color, sp[1].negColor], ["#1f77b4", true, "#2ca02c", "#d62728"]); eq(sp[1].range, { r1: 1, c1: 0, r2: 1, c2: 4 });
+  });
   console.log(`\n${passed} passed${failed ? `, ${failed} FAILED` : ""}`); process.exitCode = failed ? 1 : 0;
 })();
