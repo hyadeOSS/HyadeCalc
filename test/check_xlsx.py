@@ -24,6 +24,17 @@ f = os.path.join(d, "rt-objects.xlsx")
 if os.path.exists(f):
     ws = openpyxl.load_workbook(f).worksheets[0]
     ok(len(ws._images) == 1 and len(ws._charts) == 10, f"objects.xlsx keeps 1 picture and 10 charts ({len(ws._images)}/{len(ws._charts)})")
+f = os.path.join(d, "page.xlsx")
+if os.path.exists(f):
+    wb = openpyxl.load_workbook(f); ws = wb["My data"]; ps = ws.page_setup
+    ok(ps.orientation == "landscape" and ps.paperSize == 8, f"openpyxl sees A3 landscape ({ps.paperSize}, {ps.orientation})")
+    ok(ws.sheet_properties.pageSetUpPr is not None and ws.sheet_properties.pageSetUpPr.fitToPage and ps.fitToHeight == 0, "fit to width")
+    ok(str(ws.print_area).replace("$", "") in ("'My data'!A1:D21", "A1:D21") , f"print area {ws.print_area}")
+    ok(ws.print_title_rows.replace("$", "") == "1:2", f"title rows {ws.print_title_rows}")
+    ok(ws.print_options.gridLines is True, "gridlines on")
+    ok(abs(ws.page_margins.top - 2 / 2.54) < 0.01, f"top margin {ws.page_margins.top}")
+    ok("Report &A" in (ws.oddHeader.center.text or ""), f"header {ws.oddHeader.center.text}")
+    ok(wb["Plain"].page_setup.scale == 80, "scale 80")
 # LibreOffice: open, recalc and convert to CSV and PDF
 soffice = subprocess.run("which soffice libreoffice", shell=True, capture_output=True, text=True).stdout.split()
 if soffice:

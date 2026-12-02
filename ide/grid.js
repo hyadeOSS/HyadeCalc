@@ -9,7 +9,7 @@
 
   const scroll = document.getElementById("grid-scroll"), spacer = document.getElementById("grid-spacer"),
     canvas = document.getElementById("grid-canvas"), editor = document.getElementById("cell-editor"), wrap = document.getElementById("grid-wrap");
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d"), screenCtx = ctx, screenColors = () => colors;
 
   const G = HC.Grid = { wb: null, sheetIndex: 0, sel: null, editing: null, onChange: () => {}, onSelection: () => {}, onEditText: () => {} };
   // ------------------------------------------------------------------ language: what you type and read vs what is stored
@@ -88,17 +88,19 @@
     return { text: M.display(cell, decimal()), color: null };
   }
   G.shownText = cell => shownText(cell, G.wb.style(cell.s));
+  G.drawCell = (sh, r, c, cell, lastCol, box, target) => drawCell(sh, r, c, cell, lastCol, box, target);
   const fillOf = (sh, r, c, cell) => G.wb.style(cell ? cell.s || 0 : sh.defaultStyle(r, c)).fl || null;
   const wrapCache = new Map();
-  function wrapLines(text, maxW) {
-    const key = ctx.font + "|" + maxW + "|" + text, hit = wrapCache.get(key);
+  function wrapLines(text, maxW, cx) {
+    cx = cx || ctx;
+    const key = cx.font + "|" + maxW + "|" + text, hit = wrapCache.get(key);
     if (hit) return hit;
     const out = [];
     for (const para of String(text).split("\n")) {
       let line = "";
       for (const word of para.split(" ")) {
         const test = line ? line + " " + word : word;
-        if (line && ctx.measureText(test).width > maxW) { out.push(line); line = word; } else line = test;
+        if (line && cx.measureText(test).width > maxW) { out.push(line); line = word; } else line = test;
       }
       out.push(line);
     }
@@ -308,7 +310,9 @@
     ctx.restore();
   }
 
-  function drawCell(sh, r, c, cell, lastCol, box) {
+  // target (optional): { ctx, colors } to paint somewhere else than the screen (printing); with it, box is always given and spill is on
+  function drawCell(sh, r, c, cell, lastCol, box, target) {
+    const ctx = target ? target.ctx : screenCtx, colors = target ? target.colors : screenColors();
     if (cell.v === undefined && cell.f == null) return;
     const st = G.wb.style(cell.s), x = box ? box.x : colX(c), y = box ? box.y : rowY(r), w = (box ? box.x2 : colRight(c)) - x, h = (box ? box.y2 : rowBottom(r)) - y;
     const shown = shownText(cell, st);
@@ -323,7 +327,7 @@
     ctx.save();
     ctx.beginPath();
     let clipW = w;
-    if (!box && !isNum && !isBool && !isErr && !st.w && align === "left") {  // text spills into empty neighbours on the right
+    if ((!box || (target && target.spill)) && !isNum && !isBool && !isErr && !st.w && align === "left") {  // text spills into empty neighbours on the right
       let cc = c + 1;
       while (cc <= lastCol + 1 && clipW < 2000 && !sh.get(r, cc)) { clipW += sh.cols.size(cc); cc++; }
     }
@@ -331,7 +335,7 @@
     const indent = align === "left" ? (st.ind || 0) * 9 : 0;
     const tx = align === "left" ? x + PAD + indent : align === "right" ? x + w - PAD : x + w / 2;
     ctx.textAlign = align;
-    const lines = st.w ? wrapLines(text, w - 2 * PAD - indent) : [text], lineH = px * 1.3, block = lines.length * lineH;
+    const lines = st.w ? wrapLines(text, w - 2 * PAD - indent, ctx) : [text], lineH = px * 1.3, block = lines.length * lineH;
     const top = st.va === "t" ? y + 2 : st.va === "m" || (st.w && block > h - 4) ? y + (h - block) / 2 : y + h - 2 - block;
     lines.forEach((line, i) => {
       const ty = top + i * lineH + lineH / 2 + 0.5;

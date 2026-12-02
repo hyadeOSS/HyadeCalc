@@ -11,7 +11,7 @@ It is built step by step, one screen at a time.
 | 3 | Formula engine: 155 functions (English and Italian), dependency graph, suggestions | done |
 | 4 | Cell formatting, number formats and TEXT(), merged cells, frozen panes, toolbar | done |
 | 5 | Pictures and charts (8 chart types, live from the cells), move/resize/copy, paste and drop | done |
-| 6 | `.xlsx` and `.csv`, printing and PDF | next |
+| 6 | `.xlsx` and `.csv` (copy or edit in place), Save as / Export, page setup, preview, printing and PDF | done |
 | 7 | Sort, filter, validation, conditional formatting, tables, pivots, insert/delete rows and columns | |
 | 8 | Sparklines, the rest of the functions, accessibility, store release | |
 
@@ -32,9 +32,15 @@ A hyadeOS that serves the Store's trusted apps on the system's origin (HyadeCalc
 - `ide/formula-ui.js`: suggestions, coloured references, pointing and F4 while writing a formula.
 - `ide/model.js`: the workbook model (sparse cells, row and column sizes, undo history), pure and tested.
 - `ide/grid.js`, `ide/sheet.js`: the canvas grid and its editing, and the screen around it (bars, tabs, autosave).
+- `ide/csv.js`, `ide/xml.js`, `ide/xlsx-read.js`, `ide/xlsx-write.js`: `.csv` and `.xlsx` reading and writing (pure, JSZip from the desktop). `ide/io.js`: opening (copy or direct), Save as / Export, file browser, settings, import report.
+- `ide/print-layout.js`, `ide/print-render.js`, `ide/print.js`, `engine/pdf.js`: page splitting, page painting (shares the grid's cell painter), page setup and preview, PDF writer (each page a JPEG: the text isn't selectable).
 - `ide/files.js`, `ide/home.js`, `ide/app.js`: workbooks on disk, the welcome screen, the start.
 - `dev/server.js`: a stand-in for hyadeOS for development: `node dev/server.js [port] [hyadeOS folder]`.
-- `test/model.test.js`, `test/engine.test.js`, `test/graph.test.js`: unit tests (`node test/<name>.test.js`); `test/*.e2e.js`: browser checks against the stand-in, each on a fresh `dev/server.js`.
+- `test/model.test.js`, `test/engine.test.js`, `test/graph.test.js`: unit tests (`node test/<name>.test.js`); `test/csv`, `xlsx-read`, `xlsx-write`, `pdf`, `print`: the file formats and printing (`test/check_xlsx.py` checks written files with openpyxl and LibreOffice); `test/*.e2e.js`: browser checks against the stand-in, each on a fresh `dev/server.js`.
+
+### Known limits
+
+Importing an `.xlsx` drops data validation, conditional formatting, tables, pivots, macros, comments and defined names (the import report lists what was lost). PDF pages are pictures. Compatibility was checked with openpyxl and LibreOffice, not with Microsoft Excel.
 
 ### Workbook file
 

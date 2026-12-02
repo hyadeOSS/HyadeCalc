@@ -158,8 +158,26 @@
   }
 
   // ------------------------------------------------------------------ Sheet
+  // Page setup for printing (kept in the file): unknown or out-of-range values are dropped
+  const PAPERS = ["A4", "A3", "Letter", "Legal"];
+  function cleanPage(p) {
+    if (!p || typeof p !== "object") return null;
+    const num = (v, lo, hi, d) => Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d, out = {};
+    if (PAPERS.includes(p.paper)) out.paper = p.paper;
+    if (p.landscape === true) out.landscape = true;
+    if (p.margins && typeof p.margins === "object") { out.margins = {}; for (const k of ["t", "r", "b", "l"]) if (Number.isFinite(p.margins[k])) out.margins[k] = num(p.margins[k], 0, 10, 1.8); }
+    if (p.scale && typeof p.scale === "object") { out.scale = { mode: ["fixed", "width", "page"].includes(p.scale.mode) ? p.scale.mode : "fixed", pct: num(p.scale.pct, 10, 400, 100) }; }
+    if (Number.isFinite(p.repeatRows) && p.repeatRows > 0) out.repeatRows = Math.min(100, p.repeatRows | 0);
+    if (p.gridlines === true) out.gridlines = true;
+    if (p.centerH === true) out.centerH = true;
+    for (const k of ["header", "footer"]) if (typeof p[k] === "string") out[k] = p[k].slice(0, 200);
+    const a = p.area;
+    if (a && [a.r1, a.c1, a.r2, a.c2].every(Number.isInteger) && a.r1 >= 0 && a.c1 >= 0 && a.r2 >= a.r1 && a.c2 >= a.c1 && a.r2 < MAX_ROWS && a.c2 < MAX_COLS) out.area = { r1: a.r1, c1: a.c1, r2: a.r2, c2: a.c2 };
+    return Object.keys(out).length ? out : null;
+  }
+
   class Sheet {
-    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; this.objects = []; }
+    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; this.objects = []; this.page = null; }
     get(r, c) { return this.cells.get(key(r, c)) || null; }
     // a cell exists while it holds a value, a formula or a style
     set(r, c, cell) { if (cell == null || (cell.v == null && cell.f == null && !cell.s)) this.cells.delete(key(r, c)); else this.cells.set(key(r, c), cell); }
@@ -188,6 +206,7 @@
       if (this.objects.length) o.objects = this.objects.map(x => ({ ...x }));
       if (this.merges.length) o.merges = this.merges.map(m => [m.r1, m.c1, m.r2, m.c2]);
       if (this.freeze.rows || this.freeze.cols) o.freeze = { ...this.freeze };
+      if (this.page) o.page = this.page;
       return o;
     }
     static fromJSON(o) {
@@ -201,6 +220,7 @@
       for (const m of o.merges || []) if (Array.isArray(m) && m.length === 4 && m[2] >= m[0] && m[3] >= m[1] && (m[2] > m[0] || m[3] > m[1])) sheet.merges.push({ r1: m[0], c1: m[1], r2: m[2], c2: m[3] });
       for (const x of o.objects || []) { const clean = cleanObject(x); if (clean) sheet.objects.push(clean); }
       if (o.freeze) sheet.freeze = { rows: Math.max(0, Math.min(1000, o.freeze.rows | 0)), cols: Math.max(0, Math.min(100, o.freeze.cols | 0)) };
+      const page = cleanPage(o.page); if (page) sheet.page = page;
       return sheet;
     }
   }
@@ -391,5 +411,5 @@
     redo() { const g = this.history.redo(); return g ? this._apply(g, false) : null; }
   }
 
-  return { MAX_ROWS, MAX_COLS, sameCell, cleanStyle, mergeStyle, cleanObject, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
+  return { cleanPage, MAX_ROWS, MAX_COLS, sameCell, cleanStyle, mergeStyle, cleanObject, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
 });

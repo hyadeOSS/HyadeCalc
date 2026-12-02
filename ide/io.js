@@ -205,12 +205,13 @@
   const FORMATS = [
     { id: "xlsx", ext: ".xlsx", icon: "table_chart", label: () => t("hc.save.xlsx", "Excel workbook (.xlsx)"), text: () => t("hc.save.xlsx-text", "All sheets, formats, pictures and charts.") },
     { id: "csv", ext: ".csv", icon: "csv", label: () => t("hc.save.csv", "CSV (.csv)"), text: () => t("hc.save.csv-text", "Only the current sheet, as text.") },
+    { id: "pdf", ext: ".pdf", icon: "picture_as_pdf", label: () => t("hc.save.pdf", "PDF document (.pdf)"), text: () => t("hc.save.pdf-text", "The current sheet as printed pages.") },
     { id: "native", ext: HC.Files.EXT, icon: "save", label: () => t("hc.save.native", "HyadeCalc workbook"), text: () => t("hc.save.native-text", "A copy in HyadeCalc's own format.") }
   ];
-  async function saveAs() {
+  async function saveAs(initial) {
     const wb = HC.Sheet && HC.Sheet.workbook; if (!wb) return;
     if (HC.Grid.editing) HC.Grid.commitEdit();
-    const state = { format: "xlsx", dir: HC.Files.HOME, name: HC.workbook.name, shown: true };
+    const state = { format: typeof initial === "string" ? initial : "xlsx", dir: HC.Files.HOME, name: HC.workbook.name, shown: true };
     const result = await HC.dialog({
       title: t("hc.save.title", "Save as / Export"),
       body: close => {
@@ -232,7 +233,7 @@
           state.name = value; done(state);
         };
         paint(); setTimeout(() => nameInput.select());
-        return el("div.dialog-body", {}, el("div.templates.three", {}, formats.map(x => x.node)), el("div", {}, el("label.label", {}, t("hc.new.name", "Name")), nameInput, hint), el("div", {}, el("label.label", {}, t("hc.save.where", "Folder")), where), opts);
+        return el("div.dialog-body", {}, el("div.templates", {}, formats.map(x => x.node)), el("div", {}, el("label.label", {}, t("hc.new.name", "Name")), nameInput, hint), el("div", {}, el("label.label", {}, t("hc.save.where", "Folder")), where), opts);
       },
       buttons: [{ label: t("hc.common.cancel", "Cancel"), value: null }, { label: t("hc.save.save", "Save"), primary: true, onClick: close => saveAs.submit(close) }]
     });
@@ -243,6 +244,7 @@
       let bytes;
       if (fmt.id === "xlsx") bytes = (await window.HyadeCalcXlsxWrite.write(wb.toJSON(), { JSZip: window.JSZip })).bytes;
       else if (fmt.id === "csv") bytes = encodeCsv(wb, wb.sheet(HC.Grid.sheetIndex), { delimiter: csvDelimiter(), shown: result.shown, bom: true });
+      else if (fmt.id === "pdf") { const busy = HC.toast("info", t("hc.print.making", "Making the PDF…"), null, 120000); try { bytes = await HC.Print.pdfBytes(); } finally { busy(); } if (!bytes) return HC.toast("warn", t("hc.print.nothing", "There's nothing to print on this sheet.")); }
       else bytes = new TextEncoder().encode(JSON.stringify(wb.toJSON()));
       await HC.Files.writeBytes(result.dir, file, bytes, "replace");
       HC.toast("ok", t("hc.save.done", "Saved {file}", { file }), result.dir.replace(/^\/home\//, "~/"));
@@ -267,7 +269,8 @@
   HC.IO.settings = settings;
   HC.IO.fileMenu = anchor => HC.menu(anchor, [
     { icon: "save", label: t("hc.menu.save", "Save"), kbd: "Ctrl+S", action: () => HC.Sheet.flush() },
-    { icon: "save_as", label: t("hc.menu.save-as", "Save as / Export…"), kbd: "Ctrl+Shift+S", action: saveAs },
+    { icon: "save_as", label: t("hc.menu.save-as", "Save as / Export…"), kbd: "Ctrl+Shift+S", action: () => saveAs() },
+    { icon: "print", label: t("hc.menu.print", "Print / Page setup…"), kbd: "Ctrl+P", action: () => HC.Print.open() },
     "-",
     { icon: "settings", label: t("hc.menu.settings", "Settings…"), action: settings }
   ]);

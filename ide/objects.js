@@ -25,12 +25,13 @@
   }
   // the series and categories of a chart: from its range, or from the ranges each series points at (charts read from a file)
   O.chartData = spec => spec.sources && spec.sources.series && spec.sources.series.length ? E.charts.buildFromSources(spec, rg => matrixOf(spec, rg) || []) : E.charts.buildData(spec, matrixOf(spec) || []);
-  O.drawChart = (canvas, spec, w, h) => {
-    const dpr = window.devicePixelRatio || 1;
+  // th / dprOverride: for printing, a light theme at the page's resolution
+  O.drawChart = (canvas, spec, w, h, th, dprOverride) => {
+    const dpr = dprOverride || window.devicePixelRatio || 1;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
     const ctx = canvas.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const data = O.chartData(spec);
-    return E.charts.draw(ctx, w, h, { ...spec, emptyText: t("hc.chart.no-data", "No data") }, data, theme());
+    return E.charts.draw(ctx, w, h, { ...spec, emptyText: t("hc.chart.no-data", "No data") }, data, th || theme());
   };
 
   // ------------------------------------------------------------------ the elements

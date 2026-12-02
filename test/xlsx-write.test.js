@@ -53,6 +53,14 @@ const roundTrip = async (doc) => { const { bytes, report } = await W.write(doc, 
     const xml = await (await JSZip.loadAsync(bytes)).file("xl/worksheets/sheet1.xml").async("string");
     assert.ok(xml.includes("_xlfn.CONCAT(") && !xml.includes("_xlfn.LEN"));
   });
+  await test("page setup survives a round trip (paper, orientation, scale, margins, header/footer, print area, title rows)", async () => {
+    const page = { paper: "A3", landscape: true, scale: { mode: "width", pct: 100 }, margins: { t: 2, r: 1, b: 2, l: 1 }, header: "Report &S", footer: "&P / &N", area: { r1: 0, c1: 0, r2: 20, c2: 3 }, repeatRows: 2, gridlines: true };
+    const doc = { sheets: [{ name: "My data", cells: { A1: { v: "x" } }, page }, { name: "Plain", cells: { A1: { v: 1 } }, page: { scale: { mode: "fixed", pct: 80 } } }] };
+    const { bytes, wb } = await roundTrip(doc);
+    fs.writeFileSync(path.join(out, "page.xlsx"), bytes);
+    const got = wb.sheet(0).page; eq([got.paper, got.landscape, got.scale.mode, got.header, got.footer, got.repeatRows, got.gridlines], ["A3", true, "width", "Report &S", "&P / &N", 2, true]);
+    eq(got.area, page.area); eq([got.margins.t, got.margins.l], [2, 1]); eq(wb.sheet(1).page.scale, { mode: "fixed", pct: 80 });
+  });
   await test("empty workbook still gives a valid package", async () => {
     const { bytes } = await W.write({ sheets: [] }, { JSZip }); const z = await JSZip.loadAsync(bytes);
     for (const p of ["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/styles.xml", "xl/worksheets/sheet1.xml"]) assert.ok(z.file(p), p);

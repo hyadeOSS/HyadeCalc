@@ -80,6 +80,7 @@
   window.addEventListener("keydown", event => {
     if (HC.screen !== "sheet") return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); if (G.editing) G.commitEdit(); if (event.shiftKey) HC.IO.saveAs(); else flush(); }
+    else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") { event.preventDefault(); if (G.editing) G.commitEdit(); HC.Print.open(); }
   });
 
   // ------------------------------------------------------------------ sheet tabs

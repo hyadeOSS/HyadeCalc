@@ -324,3 +324,29 @@ label.check { display: flex; align-items: center; gap: 8px; color: var(--text-2)
 .browse-list .doc-row { width: 100%; text-align: left; }
 .doc-tile.folder { background: rgba(var(--ink), 0.1); color: var(--text); box-shadow: none; }
 select.field { width: 100%; }
+
+/* step 6e: print */
+.dialog.print-dialog { width: min(900px, 96vw); }
+.print-body { display: grid; grid-template-columns: 320px 1fr; gap: 20px; max-height: min(640px, 80vh); }
+.print-form { display: flex; flex-direction: column; gap: 10px; overflow: auto; padding-right: 6px; }
+.print-row { display: flex; flex-direction: column; gap: 4px; }
+.print-inline { display: flex; gap: 8px; align-items: center; }
+.print-inline .field { min-width: 0; flex: 1; }
+.print-inline .field.num { width: 64px; flex: none; }
+.print-m { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); }
+.print-m .field { width: 58px; flex: none; }
+.print-side { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; min-height: 0; }
+.print-stage { flex: 1; min-height: 0; width: 100%; display: grid; place-items: center; background: rgba(var(--ink), 0.08); border-radius: var(--r-m); padding: 14px; overflow: hidden; }
+.print-canvas { max-width: 100%; max-height: 100%; background: #fff; box-shadow: 0 4px 22px rgba(0, 0, 0, 0.3); object-fit: contain; }
+.print-nav { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 13px; }
+.print-note { color: var(--text-2); font-size: 12px; }
+@media (max-width: 760px) { .print-body { grid-template-columns: 1fr; } }
+.print-body { height: min(560px, 68vh); max-height: none; grid-template-rows: minmax(0, 1fr); }
+.print-side { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; height: 100%; justify-items: center; }
+.print-stage { height: 100%; width: 100%; box-sizing: border-box; }
+.print-canvas { height: 100%; width: auto; max-width: 100%; }
+.print-margins { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; width: 100%; }
+.print-m .field { width: 100%; min-width: 0; }
+.print-canvas { width: 100%; height: 100%; max-width: none; object-fit: contain; background: transparent; box-shadow: none; filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.3)); }
+.print-stage { padding: 10px; }
+.print-canvas { width: auto; height: auto; max-width: none; object-fit: fill; }

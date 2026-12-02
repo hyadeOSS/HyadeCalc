@@ -66,6 +66,35 @@
       `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="0"/><tableStyles count="0" defaultTableStyle="TableStyleMedium9" defaultPivotStyle="PivotStyleLight16"/></styleSheet>`;
   }
 
+  // ------------------------------------------------------------------ page setup
+  const PAPER_ID = { A4: 9, A3: 8, Letter: 1, Legal: 5 };
+  const inch = cm => +(cm / 2.54).toFixed(4);
+  const hfText = t => esc(String(t).replace(/&S/g, "&A"));
+  function pageParts(page) {
+    page = page || {};
+    const m = Object.assign({ t: 1.9, r: 1.8, b: 1.9, l: 1.8 }, page.margins), sc = page.scale || { mode: "fixed", pct: 100 };
+    const fit = sc.mode === "width" || sc.mode === "page";
+    const hf = (page.header || page.footer) ? `<headerFooter>${page.header ? `<oddHeader>&amp;C${hfText(page.header)}</oddHeader>` : ""}${page.footer ? `<oddFooter>&amp;C${hfText(page.footer)}</oddFooter>` : ""}</headerFooter>` : "";
+    return {
+      sheetPr: fit ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : "",
+      options: page.gridlines || page.centerH ? `<printOptions${page.centerH ? ' horizontalCentered="1"' : ""}${page.gridlines ? ' gridLines="1"' : ""}/>` : "",
+      margins: `<pageMargins left="${inch(m.l)}" right="${inch(m.r)}" top="${inch(m.t)}" bottom="${inch(m.b)}" header="0.3" footer="0.3"/>`,
+      setup: `<pageSetup paperSize="${PAPER_ID[page.paper] || 9}"${!fit && sc.pct && sc.pct !== 100 ? ` scale="${Math.round(sc.pct)}"` : ""}${fit ? ` fitToWidth="1" fitToHeight="${sc.mode === "page" ? 1 : 0}"` : ""} orientation="${page.landscape ? "landscape" : "portrait"}"/>`,
+      hf
+    };
+  }
+  const qname = name => /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`;
+  const absCell = (r, c) => `$${colName(c)}$${r + 1}`;
+  function printNames(sheets, names) {
+    const out = [];
+    sheets.forEach((sh, i) => {
+      const p = sh.page; if (!p) return;
+      if (p.area) out.push(`<definedName name="_xlnm.Print_Area" localSheetId="${i}">${esc(qname(names[i]))}!${absCell(p.area.r1, p.area.c1)}:${absCell(p.area.r2, p.area.c2)}</definedName>`);
+      if (p.repeatRows) out.push(`<definedName name="_xlnm.Print_Titles" localSheetId="${i}">${esc(qname(names[i]))}!$1:$${p.repeatRows}</definedName>`);
+    });
+    return out.length ? `<definedNames>${out.join("")}</definedNames>` : "";
+  }
+
   // ------------------------------------------------------------------ a worksheet
   function sheetXml(sh, idx, strings, opts, hasDrawing, selected) {
     const used = { r2: 0, c2: 0 }; let any = false;
@@ -76,6 +105,8 @@
     const rowSize = new Map(Object.entries(sh.rows || {}).map(([k, v]) => [Number(k), v])), rowStyle = new Map(Object.entries(sh.rowStyles || {}).map(([k, v]) => [Number(k), v]));
     const defRow = sh.rowHeight || 20, defCol = sh.colWidth || 88;
     let out = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet ${NS}>`;
+    const pp = pageParts(sh.page);
+    out += pp.sheetPr;
     out += `<dimension ref="${any ? `A1:${ref(used.r2, used.c2)}` : "A1"}"/>`;
     // views: frozen panes
     const fz = sh.freeze || { rows: 0, cols: 0 };
@@ -129,8 +160,8 @@
     out += "</sheetData>";
     const merges = sh.merges || [];
     if (merges.length) out += `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${ref(m[0], m[1])}:${ref(m[2], m[3])}"/>`).join("")}</mergeCells>`;
-    out += '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>';
-    if (opts.pageSetup && opts.pageSetup[idx]) out += opts.pageSetup[idx];
+    out += pp.options + pp.margins + pp.setup + pp.hf;
+    void idx;
     if (hasDrawing) out += '<drawing r:id="rId1"/>';
     return out + "</worksheet>";
   }
@@ -259,7 +290,7 @@
     }
     zip.file("xl/sharedStrings.xml", sharedStringsXml(strings));
     zip.file("xl/styles.xml", stylesXml(styles));
-    zip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook ${NS}><bookViews><workbookView xWindow="0" yWindow="0" windowWidth="28800" windowHeight="16000"/></bookViews><sheets>${names.map((n, i) => `<sheet name="${escA(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`);
+    zip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook ${NS}><bookViews><workbookView xWindow="0" yWindow="0" windowWidth="28800" windowHeight="16000"/></bookViews><sheets>${names.map((n, i) => `<sheet name="${escA(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets>${printNames(sheets, names)}<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`);
     zip.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${names.map((n, i) => `<Relationship Id="rId${i + 1}" Type="${REL}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${names.length + 1}" Type="${REL}/styles" Target="styles.xml"/><Relationship Id="rId${names.length + 2}" Type="${REL}/sharedStrings" Target="sharedStrings.xml"/></Relationships>`);
     zip.file("_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="${REL}/extended-properties" Target="docProps/app.xml"/></Relationships>`);
     const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");

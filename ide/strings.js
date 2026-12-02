@@ -114,6 +114,13 @@ window.HyadeCalc.strings = {
     "hc.save.shown": "Scrivi i numeri come mostrati (con i formati)", "hc.save.where": "Cartella", "hc.save.save": "Salva", "hc.save.replace-title": "Sostituire il file?", "hc.save.replace-text": "«{file}» esiste già in questa cartella.", "hc.save.replace": "Sostituisci", "hc.save.done": "Salvato {file}", "hc.save.failed": "Non sono riuscito a salvare il file",
     "hc.settings.title": "Impostazioni di HyadeCalc", "hc.settings.open": "Quando apro un .xlsx o un .csv", "hc.settings.ask": "Chiedimelo", "hc.settings.copy": "Lavora su una copia", "hc.settings.direct": "Modifica direttamente il file", "hc.settings.delimiter": "Separatore CSV", "hc.settings.auto": "Automatico (secondo la lingua)", "hc.settings.comma": "Virgola ( , )", "hc.settings.semicolon": "Punto e virgola ( ; )", "hc.settings.tab": "Tabulazione",
     "hc.settings.note": "Il separatore CSV vale quando si salva; in apertura viene riconosciuto dal file, salvo scelta diversa.",
+    "hc.menu.print": "Stampa / Imposta pagina…", "hc.save.pdf": "Documento PDF (.pdf)", "hc.save.pdf-text": "Il foglio corrente come pagine stampate.",
+    "hc.print.title": "Stampa e impostazione pagina", "hc.print.making": "Preparo il PDF…", "hc.print.nothing": "Non c'è nulla da stampare in questo foglio.", "hc.print.nothing-short": "Niente da stampare",
+    "hc.print.too-many": "Sono {n} pagine: troppe per stamparle insieme. Scegli un'area di stampa più piccola.", "hc.print.prev": "Pagina precedente", "hc.print.next": "Pagina successiva", "hc.print.page-of": "Pagina {n} di {total}",
+    "hc.print.area-auto": "Tutto il foglio (celle usate)", "hc.print.area-fixed": "Area {ref}", "hc.print.area-selection": "Selezione attuale", "hc.print.paper": "Carta", "hc.print.portrait": "Verticale", "hc.print.landscape": "Orizzontale",
+    "hc.print.scale": "Scala", "hc.print.scale-fixed": "Percentuale", "hc.print.scale-width": "Adatta alla larghezza", "hc.print.scale-page": "Adatta a una pagina", "hc.print.area": "Cosa stampare", "hc.print.margins": "Margini (cm)",
+    "hc.print.repeat": "Ripeti le prime righe", "hc.print.header": "Intestazione", "hc.print.footer": "Piè di pagina", "hc.print.codes": "In intestazione e piè di pagina: &P pagina, &N pagine, &D data, &S nome foglio, &F nome file.",
+    "hc.print.gridlines": "Stampa la griglia", "hc.print.center": "Centra orizzontalmente", "hc.print.pdf": "Salva come PDF…", "hc.print.print": "Stampa", "hc.print.failed": "Non sono riuscito a stampare",
     "hc.time.minutes": "{n} min fa",
     "hc.time.hours": "{n} h fa",
     "hc.time.days": "{n} g fa"

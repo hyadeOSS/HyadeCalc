@@ -124,6 +124,47 @@
     return { styleOf: i => { i = Number(i) || 0; if (i >= xfs.length) return 0; if (cache[i] === undefined) cache[i] = build(i); return cache[i]; }, isDate: i => { i = Number(i) || 0; if (i < xfs.length && cache[i] === undefined) cache[i] = build(i); return !!dateXf[i]; }, count: xfs.length };
   }
 
+  // ------------------------------------------------------------------ page setup (print)
+  const PAPER_OF = { 1: "Letter", 5: "Legal", 8: "A3", 9: "A4" };
+  const unesc = t => X.unescape(t).replace(/&[LCR]/g, " ").replace(/&A/g, "&S").trim();
+  function readPage(head, tail) {
+    const page = {};
+    const ps = /<pageSetup\b([^>]*)\/?>/.exec(tail), pm = /<pageMargins\b([^>]*)\/?>/.exec(tail), po = /<printOptions\b([^>]*)\/?>/.exec(tail);
+    const fit = /<pageSetUpPr\b[^>]*fitToPage="(1|true)"/.test(head);
+    if (ps) {
+      const a = quickAttrs(ps[1]);
+      if (PAPER_OF[a.paperSize]) page.paper = PAPER_OF[a.paperSize];
+      if (a.orientation === "landscape") page.landscape = true;
+      if (fit) page.scale = { mode: a.fitToHeight === "0" ? "width" : "page", pct: 100 };
+      else if (a.scale && Number(a.scale) !== 100) page.scale = { mode: "fixed", pct: Number(a.scale) };
+    }
+    if (pm) {
+      const a = quickAttrs(pm[1]), cm = v => Number.isFinite(Number(v)) ? Math.round(Number(v) * 2.54 * 100) / 100 : undefined;
+      const m = { l: cm(a.left), r: cm(a.right), t: cm(a.top), b: cm(a.bottom) };
+      for (const k of Object.keys(m)) if (m[k] === undefined) delete m[k];
+      if (Object.keys(m).length && (m.l !== 1.78 || m.t !== 1.91)) page.margins = m;
+    }
+    if (po) { const a = quickAttrs(po[1]); if (a.gridLines === "1" || a.gridLines === "true") page.gridlines = true; if (a.horizontalCentered === "1" || a.horizontalCentered === "true") page.centerH = true; }
+    const hf = /<headerFooter\b[^>]*>([\s\S]*?)<\/headerFooter>/.exec(tail);
+    if (hf) { const h = /<oddHeader>([\s\S]*?)<\/oddHeader>/.exec(hf[1]), f = /<oddFooter>([\s\S]*?)<\/oddFooter>/.exec(hf[1]); if (h) page.header = unesc(h[1]); if (f) page.footer = unesc(f[1]); }
+    return page;
+  }
+  // "Sheet1!$A$1:$D$20" or "Sheet1!$1:$2" -> the part after the "!" without dollar signs
+  const nameRef = text => { const i = String(text).lastIndexOf("!"); return i < 0 ? null : { sheet: String(text).slice(0, i), ref: String(text).slice(i + 1).split("$").join("") }; };
+  function printNames(wbXml) {
+    const out = new Map();
+    for (const d of X.kids(X.child(wbXml, "definedNames"), "definedName")) {
+      const n = d.attrs.name || "", id = d.attrs.localSheetId; if (id === undefined || !/^_xlnm\.Print_(Area|Titles)$/.test(n)) continue;
+      const parts = nameRef(X.textOf(d).split(",")[0]); if (!parts) continue;
+      const entry = out.get(Number(id)) || {};
+      let m;
+      if (n.endsWith("Area") && (m = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(parts.ref))) entry.area = { r1: Number(m[2]) - 1, c1: M.colIndex(m[1]), r2: Number(m[4]) - 1, c2: M.colIndex(m[3]) };
+      else if (n.endsWith("Titles") && (m = /^(\d+):(\d+)$/.exec(parts.ref)) && Number(m[1]) === 1) entry.repeatRows = Number(m[2]);
+      out.set(Number(id), entry);
+    }
+    return out;
+  }
+
   // ------------------------------------------------------------------ a worksheet
   const FN_RE = /([A-Za-z_][A-Za-z0-9_.]*)\(/g;
   async function readSheet(text, ctx, sheet, report, onCells) {
@@ -133,6 +174,7 @@
     let defCol = 64, defRow = 20;
     const fp = /<sheetFormatPr\b([^>]*)>/.exec(head); if (fp) { const a = quickAttrs(fp[1]); if (a.defaultColWidth) defCol = px(Number(a.defaultColWidth)); if (a.defaultRowHeight) defRow = Math.max(8, Math.round(Number(a.defaultRowHeight) * 4 / 3)); }
     sheet.cols = new M.Axis(defCol, M.MAX_COLS); sheet.rows = new M.Axis(defRow, M.MAX_ROWS);
+    const pg = M.cleanPage(readPage(head, tail)); if (pg) sheet.page = pg;
     const pane = /<pane\b([^>]*)\/?>/.exec(head);
     if (pane) { const a = quickAttrs(pane[1]); if (a.state === "frozen" || a.state === "frozenSplit") sheet.freeze = { rows: Math.min(1000, Number(a.ySplit) || 0), cols: Math.min(100, Number(a.xSplit) || 0) }; else if (a.xSplit || a.ySplit) report.lost.splitPanes = (report.lost.splitPanes || 0) + 1; }
     const colsM = /<cols>([\s\S]*?)<\/cols>/.exec(head);
@@ -335,6 +377,8 @@
       }
       done++; if (options.onProgress) options.onProgress(done / sheetEls.length, report.cells);
     }
+    // print area and title rows live in defined names
+    printNames(wbXml).forEach((v, i) => { const sh = sheets[i]; if (sh) { const merged = M.cleanPage({ ...(sh.page || {}), ...v }); if (merged) sh.page = merged; } });
     // unique object ids across the workbook
     let n = 1; for (const sh of sheets) for (const o of sh.objects) o.id = "o" + n++;
     // functions HyadeCalc doesn't know
