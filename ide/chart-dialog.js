@@ -21,21 +21,21 @@
 
   G.openChartDialog = obj => {
     if (!obj || obj.type !== "chart") return;
-    const spec = JSON.parse(JSON.stringify({ kind: obj.kind, stacked: !!obj.stacked, range: obj.range, byRows: obj.byRows == null ? null : obj.byRows, headRow: obj.headRow, headCol: obj.headCol, title: obj.title || "", xTitle: obj.xTitle || "", yTitle: obj.yTitle || "", legend: obj.legend === undefined ? "bottom" : obj.legend, labels: !!obj.labels, smooth: !!obj.smooth, markers: obj.markers !== false, gridlines: obj.gridlines !== false, colors: obj.colors || [] }));
+    const spec = JSON.parse(JSON.stringify({ kind: obj.kind, stacked: !!obj.stacked, range: obj.range, byRows: obj.byRows == null ? null : obj.byRows, headRow: obj.headRow, headCol: obj.headCol, title: obj.title || "", xTitle: obj.xTitle || "", yTitle: obj.yTitle || "", legend: obj.legend === undefined ? "bottom" : obj.legend, labels: !!obj.labels, smooth: !!obj.smooth, markers: obj.markers !== false, gridlines: obj.gridlines !== false, colors: obj.colors || [], sources: obj.sources || null }));
     HC.dialog({
       title: t("hc.chart.edit", "Edit chart"), cls: "wide",
       body: close => {
         const canvas = el("canvas"), preview = el("div.cd-preview", {}, canvas);
         const redraw = () => { O.drawChart(canvas, spec, 480, 300); colors(); };
-        const set = (key, value) => { spec[key] = value; redraw(); };
+        const set = (key, value) => { spec[key] = value; if (spec.sources && ["byRows", "headRow", "headCol"].includes(key)) spec.sources = null; redraw(); };
         // type
         const kindBox = el("div.cd-kinds");
         const drawKinds = () => { kindBox.innerHTML = ""; KINDS.forEach(([k, ic, name]) => kindBox.append(el("button.cd-kind" + (spec.kind === k ? ".on" : ""), { title: name(), onclick: () => { spec.kind = k; drawKinds(); redraw(); } }, icon(ic), name()))); };
         // data
         const hint = el("div.hint");
         const rangeInput = el("input.field", { value: rangeText(spec.range), spellcheck: "false", "aria-label": t("hc.chart.range", "Data range") });
-        rangeInput.addEventListener("input", () => { const rg = parseRangeText(rangeInput.value); if (!rg) { rangeInput.classList.add("invalid"); hint.textContent = t("hc.chart.range-bad", "That isn't a range, like A1:D5 or Sheet2!A1:B9."); hint.classList.add("error"); return; } rangeInput.classList.remove("invalid"); hint.textContent = ""; hint.classList.remove("error"); spec.range = rg; redraw(); });
-        const useSel = el("button.btn", { onclick: () => { const rg = G.range(); if (!rg) return; spec.range = { sheet: null, ...rg }; rangeInput.value = rangeText(spec.range); rangeInput.classList.remove("invalid"); redraw(); } }, icon("select_all"), t("hc.chart.use-selection", "Use selection"));
+        rangeInput.addEventListener("input", () => { const rg = parseRangeText(rangeInput.value); if (!rg) { rangeInput.classList.add("invalid"); hint.textContent = t("hc.chart.range-bad", "That isn't a range, like A1:D5 or Sheet2!A1:B9."); hint.classList.add("error"); return; } rangeInput.classList.remove("invalid"); hint.textContent = ""; hint.classList.remove("error"); spec.range = rg; spec.sources = null; redraw(); });
+        const useSel = el("button.btn", { onclick: () => { const rg = G.range(); if (!rg) return; spec.range = { sheet: null, ...rg }; spec.sources = null; rangeInput.value = rangeText(spec.range); rangeInput.classList.remove("invalid"); redraw(); } }, icon("select_all"), t("hc.chart.use-selection", "Use selection"));
         const orient = el("select.field", { onchange: e => set("byRows", e.target.value === "auto" ? null : e.target.value === "rows") },
           el("option", { value: "auto", selected: spec.byRows == null ? "" : null }, t("hc.chart.auto", "Automatic")), el("option", { value: "cols", selected: spec.byRows === false ? "" : null }, t("hc.chart.in-columns", "In columns")), el("option", { value: "rows", selected: spec.byRows === true ? "" : null }, t("hc.chart.in-rows", "In rows")));
         const check = (label, key, invert) => el("label", {}, el("input", { type: "checkbox", checked: (invert ? spec[key] === false : spec[key]) ? "" : null, onchange: e => set(key, invert ? !e.target.checked ? false : true : e.target.checked) }), label);
@@ -43,7 +43,7 @@
         const legend = el("select.field", { onchange: e => set("legend", e.target.value) }, [["bottom", t("hc.chart.lg-bottom", "Bottom")], ["right", t("hc.chart.lg-right", "Right")], ["top", t("hc.chart.lg-top", "Top")], ["left", t("hc.chart.lg-left", "Left")], ["none", t("hc.chart.lg-none", "None")]].map(([v, l]) => el("option", { value: v, selected: spec.legend === v ? "" : null }, l)));
         const colorBox = el("div.cd-colors");
         function colors() {
-          const radial = spec.kind === "pie" || spec.kind === "doughnut", data = E.charts.buildData(spec, O.matrixFor ? O.matrixFor(spec) : []), n = radial ? data.categories.length : data.series.length;
+          const radial = spec.kind === "pie" || spec.kind === "doughnut", data = O.chartData(spec), n = radial ? data.categories.length : data.series.length;
           colorBox.innerHTML = "";
           for (let i = 0; i < Math.min(n, 12); i++) colorBox.append(el("input", { type: "color", value: (spec.colors[i] || E.charts.PALETTE[i % E.charts.PALETTE.length]).slice(0, 7), title: (radial ? String(data.categories[i]) : data.series[i].name), oninput: e => { spec.colors[i] = e.target.value; O.drawChart(canvas, spec, 480, 300); } }));
         }
@@ -65,7 +65,7 @@
       buttons: [{ label: t("hc.common.cancel", "Cancel"), value: null }, { label: t("hc.common.ok", "OK"), primary: true, value: true }]
     }).then(ok => {
       if (!ok) { G.focus(); return; }
-      G.wb.updateObject(G.sheetIndex, obj.id, { ...spec, colors: spec.colors.filter(Boolean).length ? spec.colors : undefined });
+      G.wb.updateObject(G.sheetIndex, obj.id, { ...spec, sources: spec.sources || undefined, colors: spec.colors.filter(Boolean).length ? spec.colors : undefined });
       G.onChange(); G.focus();
     });
   };

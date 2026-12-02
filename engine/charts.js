@@ -27,6 +27,18 @@
     return { categories, series, xs };
   }
 
+  // The data of a chart whose series point at their own ranges (as charts read from an .xlsx file do):
+  // sources = { cat: range|null, series: [{ name: text|range, val: range, x: range|null }] }; getRange(range) -> the values, row by row.
+  function buildFromSources(spec, getRange) {
+    const src = spec.sources, flat = r => { const m = getRange(r) || []; return [].concat(...m); };
+    const series = src.series.map((s, i) => ({ name: s.name && typeof s.name === "object" ? label(flat(s.name)[0]) || `Series ${i + 1}` : (s.name || `Series ${i + 1}`), values: flat(s.val).map(num) }));
+    const n = Math.max(0, ...series.map(s => s.values.length));
+    let categories = src.cat ? flat(src.cat) : null, xs = null;
+    if (spec.kind === "scatter") { const first = src.series.find(s => s.x); xs = first ? flat(first.x).map((v, i) => num(v) ?? i + 1) : Array.from({ length: n }, (_, i) => i + 1); categories = xs; }
+    if (!categories) categories = Array.from({ length: n }, (_, i) => i + 1);
+    return { categories, series, xs };
+  }
+
   // ------------------------------------------------------------------ axes
   const clean = x => Number(x.toPrecision(12));
   function niceScale(min, max, maxTicks) {
@@ -250,6 +262,6 @@
     return null;
   }
 
-  E.charts = { KINDS, PALETTE, buildData, niceScale, valueRange, draw, hitTest, tickLabel, label };
+  E.charts = { KINDS, PALETTE, buildData, buildFromSources, niceScale, valueRange, draw, hitTest, tickLabel, label };
   if (typeof module === "object" && module.exports) module.exports = E;
 })(typeof globalThis !== "undefined" ? globalThis : this);

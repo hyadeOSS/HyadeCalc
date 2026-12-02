@@ -45,4 +45,12 @@ test("hit test finds bars, points and pie slices", () => {
   const shapes = [{ k: "rect", x: 10, y: 10, w: 20, h: 50, info: "bar" }, { k: "circle", x: 100, y: 100, r: 8, info: "dot" }, { k: "arc", cx: 200, cy: 200, r0: 0, r1: 50, a0: 0, a1: Math.PI / 2, info: "slice" }];
   assert.strictEqual(C.hitTest(shapes, 15, 30), "bar"); assert.strictEqual(C.hitTest(shapes, 104, 103), "dot"); assert.strictEqual(C.hitTest(shapes, 220, 220), "slice"); assert.strictEqual(C.hitTest(shapes, 180, 180), null); assert.strictEqual(C.hitTest(shapes, 400, 400), null);
 });
+test("series that point at their own ranges (charts read from a file)", () => {
+  const cells = { "0,0": "Item", "1,0": "Bread", "2,0": "Milk", "0,1": "Q1", "1,1": 120, "2,1": 80, "0,3": "Q3", "1,3": 150, "2,3": "90" };
+  const get = r => { const rows = []; for (let i = r.r1; i <= r.r2; i++) { const row = []; for (let j = r.c1; j <= r.c2; j++) row.push(cells[i + "," + j] ?? null); rows.push(row); } return rows; };
+  const d = C.buildFromSources({ kind: "column", sources: { cat: { r1: 1, c1: 0, r2: 2, c2: 0 }, series: [{ name: { r1: 0, c1: 1, r2: 0, c2: 1 }, val: { r1: 1, c1: 1, r2: 2, c2: 1 } }, { name: "Third", val: { r1: 1, c1: 3, r2: 2, c2: 3 } }] } }, get);
+  assert.deepStrictEqual(d.categories, ["Bread", "Milk"]); assert.deepStrictEqual(d.series.map(s => s.name), ["Q1", "Third"]); assert.deepStrictEqual(d.series.map(s => s.values), [[120, 80], [150, 90]], "a gap between the columns is fine");
+  const sc = C.buildFromSources({ kind: "scatter", sources: { cat: null, series: [{ name: "y", val: { r1: 1, c1: 1, r2: 2, c2: 1 }, x: { r1: 1, c1: 3, r2: 2, c2: 3 } }] } }, get);
+  assert.deepStrictEqual(sc.xs, [150, 90]); assert.deepStrictEqual(C.buildFromSources({ kind: "pie", sources: { cat: null, series: [{ val: { r1: 1, c1: 1, r2: 2, c2: 1 } }] } }, get).categories, [1, 2]);
+});
 console.log(`\n${passed} passed`);

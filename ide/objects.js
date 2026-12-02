@@ -12,8 +12,8 @@
   const changed = () => G.onChange();
 
   // ------------------------------------------------------------------ the data of a chart
-  function matrixOf(spec) {
-    const wbk = G.wb, rg = spec.range, sh = rg.sheet ? wbk.sheets.find(s => s.name.toLowerCase() === rg.sheet.toLowerCase()) : sheet();
+  function matrixOf(spec, range) {
+    const wbk = G.wb, rg = range || spec.range, sh = rg.sheet ? wbk.sheets.find(s => s.name.toLowerCase() === rg.sheet.toLowerCase()) : sheet();
     if (!sh) return null;
     const rows = [];
     for (let r = rg.r1; r <= Math.min(rg.r2, rg.r1 + 5000); r++) { const row = []; for (let c = rg.c1; c <= Math.min(rg.c2, rg.c1 + 200); c++) { const cell = sh.get(r, c); const v = cell ? (cell.v === undefined ? null : cell.v) : null; row.push(v); } rows.push(row); }
@@ -23,11 +23,13 @@
     const s = getComputedStyle(wrap), v = n => s.getPropertyValue(n).trim();
     return { bg: v("--g-bg") || "#1a211f", text: v("--g-text") || "#e6ece9", muted: v("--g-head-text") || "#8a9a94", grid: v("--g-line") || "rgba(255,255,255,0.1)" };
   }
+  // the series and categories of a chart: from its range, or from the ranges each series points at (charts read from a file)
+  O.chartData = spec => spec.sources && spec.sources.series && spec.sources.series.length ? E.charts.buildFromSources(spec, rg => matrixOf(spec, rg) || []) : E.charts.buildData(spec, matrixOf(spec) || []);
   O.drawChart = (canvas, spec, w, h) => {
     const dpr = window.devicePixelRatio || 1;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
     const ctx = canvas.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const data = E.charts.buildData(spec, matrixOf(spec) || []);
+    const data = O.chartData(spec);
     return E.charts.draw(ctx, w, h, { ...spec, emptyText: t("hc.chart.no-data", "No data") }, data, theme());
   };
 

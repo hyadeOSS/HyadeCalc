@@ -1,0 +1,350 @@
+// Reading an .xlsx file into a HyadeCalc workbook (the native JSON document).
+//   const { doc, report } = await HyadeCalcXlsxRead.read(bytes, { locale: "en", onProgress, JSZip })
+// It keeps values, formulas, styles, number formats, sizes, merges, frozen panes, pictures and charts, and reports what it can't
+// keep (data validation, conditional formatting, tables, pivots, macros...). Pure: JSZip comes from the page (or the test).
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./xml.js"), require("./model.js"), globalThis.HyadeCalcEngine);    // load the engine first in tests
+  else root.HyadeCalcXlsxRead = factory(root.HyadeCalcXml, root.HyadeCalcModel, root.HyadeCalcEngine);
+})(typeof self !== "undefined" ? self : this, function (X, M, E) {
+  "use strict";
+  class ReadError extends Error { constructor(code, message) { super(message); this.code = code; } }
+
+  // ------------------------------------------------------------------ colours
+  const THEME = ["FFFFFF", "000000", "E7E6E6", "44546A", "4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "0563C1", "954F72"];     // lt1 dk1 lt2 dk2 accent1-6 hlink folHlink
+  const INDEXED = ["000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF", "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF", "800000", "008000", "000080", "808000", "800080", "008080", "C0C0C0", "808080", "9999FF", "993366", "FFFFCC", "CCFFFF", "660066", "FF8080", "0066CC", "CCCCFF", "000080", "FF00FF", "FFFF00", "00FFFF", "800080", "800000", "008080", "0000FF", "00CCFF", "CCFFFF", "CCFFCC", "FFFF99", "99CCFF", "FF99CC", "CC99FF", "FFCC99", "3366FF", "33CCCC", "99CC00", "FFCC00", "FF9900", "FF6600", "666699", "969696", "003366", "339966", "003300", "333300", "993300", "993366", "333399", "333333"];
+  function hls(r, g, b) { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; let h = 0, s = 0; if (mx !== mn) { const d = mx - mn; s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn); h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h /= 6; } return [h, l, s]; }
+  function rgb(h, l, s) { const f = (p, q, t) => { if (t < 0) t += 1; if (t > 1) t -= 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; }; if (s === 0) return [l, l, l].map(v => Math.round(v * 255)); const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q; return [f(p, q, h + 1 / 3), f(p, q, h), f(p, q, h - 1 / 3)].map(v => Math.round(v * 255)); }
+  const hex = a => "#" + a.map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0")).join("");
+  function tinted(base, tint) {
+    if (!tint) return "#" + base.toLowerCase();
+    const n = [0, 2, 4].map(i => parseInt(base.slice(i, i + 2), 16)), [h, l, s] = hls(n[0], n[1], n[2]);
+    return hex(rgb(h, tint < 0 ? l * (1 + tint) : l * (1 - tint) + tint, s));
+  }
+  // <color rgb|theme|indexed|auto tint> -> "#rrggbb" or null (automatic)
+  function colorOf(el, theme) {
+    if (!el) return null;
+    const a = el.attrs;
+    if (a.rgb) return "#" + a.rgb.slice(-6).toLowerCase();
+    if (a.theme !== undefined) { const base = (theme || THEME)[Number(a.theme)]; return base ? tinted(base, Number(a.tint) || 0) : null; }
+    if (a.indexed !== undefined) { const i = Number(a.indexed); return i >= 8 && INDEXED[i - 8 + 8] ? "#" + INDEXED[i].toLowerCase() : null; }
+    return null;
+  }
+
+  // ------------------------------------------------------------------ number formats
+  const BUILTIN = { 0: "General", 1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 5: '"$"#,##0;("$"#,##0)', 6: '"$"#,##0;[Red]("$"#,##0)', 7: '"$"#,##0.00;("$"#,##0.00)', 8: '"$"#,##0.00;[Red]("$"#,##0.00)', 9: "0%", 10: "0.00%", 11: "0.00E+00", 12: "# ?/?", 13: "# ??/??",
+    15: "d-mmm-yy", 16: "d-mmm", 17: "mmm-yy", 18: "h:mm AM/PM", 19: "h:mm:ss AM/PM", 20: "h:mm", 21: "h:mm:ss", 22: "m/d/yyyy h:mm", 37: "#,##0;(#,##0)", 38: "#,##0;[Red](#,##0)", 39: "#,##0.00;(#,##0.00)", 40: "#,##0.00;[Red](#,##0.00)", 45: "mm:ss", 46: "[h]:mm:ss", 47: "mm:ss.0", 48: "##0.0E+0", 49: "@" };
+  const isDateCode = code => E && E.numfmt ? E.numfmt.isDateFormat(code) : /[ymdhs]/i.test(String(code).replace(/"[^"]*"|\[[^\]]*\]|\\./g, ""));
+
+  // ------------------------------------------------------------------ fonts
+  function fontKey(name) {
+    const n = String(name || "").toLowerCase();
+    if (!n || /^(calibri|aptos|segoe|inter|system)/.test(n)) return null;
+    if (/arial|helvetica/.test(n)) return "arial"; if (/verdana|tahoma/.test(n)) return "verdana"; if (/georgia|cambria|garamond/.test(n)) return "georgia"; if (/times/.test(n)) return "times";
+    if (/courier/.test(n)) return "courier"; if (/consolas|mono|menlo/.test(n)) return "mono"; if (/poppins/.test(n)) return "poppins";
+    return null;
+  }
+  const BORDER_KIND = { thin: 1, hair: 5, medium: 2, thick: 3, dashed: 4, mediumDashed: 4, dashDot: 4, mediumDashDot: 4, dashDotDot: 4, mediumDashDotDot: 4, slantDashDot: 4, dotted: 5, double: 3 };
+
+  // ------------------------------------------------------------------ small helpers
+  const nm = s => String(s).toLowerCase();
+  function resolve(base, target) {                       // "xl/worksheets" + "../drawings/d1.xml" -> "xl/drawings/d1.xml"
+    if (target[0] === "/") return target.slice(1);
+    const parts = base.split("/").filter(Boolean); if (parts.length && /\./.test(parts[parts.length - 1])) parts.pop();
+    for (const seg of target.split("/")) { if (seg === "..") parts.pop(); else if (seg !== ".") parts.push(seg); }
+    return parts.join("/");
+  }
+  const relsOf = async (zip, part) => {
+    const dir = part.slice(0, part.lastIndexOf("/") + 1), name = part.slice(part.lastIndexOf("/") + 1), f = zip.file(`${dir}_rels/${name}.rels`);
+    if (!f) return {};
+    const out = {}; for (const r of X.kids(X.parse(await f.async("string")), "Relationship")) out[r.attrs.Id] = { target: resolve(dir, r.attrs.Target), type: (r.attrs.Type || "").split("/").pop() };
+    return out;
+  };
+  function colNum(letters) { let n = 0; for (let i = 0; i < letters.length; i++) n = n * 26 + (letters.charCodeAt(i) - 64); return n - 1; }
+  function parseRef(ref) { const m = /^\$?([A-Z]{1,3})\$?(\d+)$/.exec(ref); return m ? { r: Number(m[2]) - 1, c: colNum(m[1]) } : null; }
+  const attrRe = /([\w:.-]+)="([^"]*)"/g;
+  function quickAttrs(src) { const o = {}; attrRe.lastIndex = 0; let m; while ((m = attrRe.exec(src))) o[m[1]] = m[2]; return o; }
+  const yieldUi = () => new Promise(r => setTimeout(r, 0));
+  const px = chars => Math.round(chars * 7), EMU = 9525;          // a width in the file already includes Excel's 5 pixels of padding
+  const mimeOf = name => ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", svg: "image/svg+xml" })[name.split(".").pop().toLowerCase()] || null;
+  const b64 = bytes => { let s = ""; const CH = 0x8000; for (let i = 0; i < bytes.length; i += CH) s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH)); return typeof btoa === "function" ? btoa(s) : Buffer.from(s, "binary").toString("base64"); };
+
+  // ------------------------------------------------------------------ shared strings
+  function readSharedStrings(text) {
+    const out = [];
+    const siRe = /<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g, tRe = /<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g;
+    let m;
+    while ((m = siRe.exec(text))) {
+      const body = (m[1] || "").replace(/<rPh\b[\s\S]*?<\/rPh>/g, "");          // phonetic hints aren't text
+      let s = "", t; tRe.lastIndex = 0;
+      while ((t = tRe.exec(body))) s += t[1] || "";
+      out.push(X.unescapeXlsx(X.unescape(s)));
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ styles.xml -> a function: xf index -> style id
+  function readStyles(text, theme, wb, locale) {
+    const root = X.parse(text), fmts = {};
+    for (const nf of X.kids(X.child(root, "numFmts"), "numFmt")) fmts[nf.attrs.numFmtId] = nf.attrs.formatCode;
+    const fonts = X.kids(X.child(root, "fonts"), "font"), fills = X.kids(X.child(root, "fills"), "fill"), borders = X.kids(X.child(root, "borders"), "border");
+    const xfs = X.kids(X.child(root, "cellXfs"), "xf"), cache = new Array(xfs.length), dateXf = new Array(xfs.length);
+    const val = (el, n) => { const c = X.child(el, n); return c ? (c.attrs.val === undefined ? true : c.attrs.val) : undefined; };
+    const flag = (el, n) => { const v = val(el, n); return v !== undefined && v !== "0" && v !== "false" && v !== false; };
+    function build(i) {
+      const xf = xfs[i], st = {};
+      const font = fonts[Number(xf.attrs.fontId) || 0];
+      if (font) {
+        if (flag(font, "b")) st.b = true; if (flag(font, "i")) st.i = true; if (X.child(font, "u") && val(font, "u") !== "none") st.u = true; if (flag(font, "strike")) st.st = true;
+        const f = fontKey((X.child(font, "name") || { attrs: {} }).attrs.val); if (f) st.f = f;
+        const sz = Number((X.child(font, "sz") || { attrs: {} }).attrs.val); if (sz && sz !== 11) st.z = sz;
+        const c = colorOf(X.child(font, "color"), theme); if (c && c !== "#000000") st.c = c;
+      }
+      const fill = fills[Number(xf.attrs.fillId) || 0], pat = fill && X.child(fill, "patternFill");
+      if (pat && pat.attrs.patternType === "solid") { const c = colorOf(X.child(pat, "fgColor"), theme); if (c && c !== "#ffffff") st.fl = c; }
+      const border = borders[Number(xf.attrs.borderId) || 0];
+      if (border) {
+        const bd = {};
+        for (const [side, key] of [["top", "t"], ["right", "r"], ["bottom", "b"], ["left", "l"]]) {
+          const el = X.child(border, side), kind = el && BORDER_KIND[el.attrs.style];
+          if (kind) { const c = colorOf(X.child(el, "color"), theme); bd[key] = [kind, c && c !== "#000000" ? c : null]; }
+        }
+        if (Object.keys(bd).length) st.bd = bd;
+      }
+      const al = X.child(xf, "alignment");
+      if (al) {
+        const h = al.attrs.horizontal; if (h === "left") st.al = "l"; else if (h === "center" || h === "centerContinuous") st.al = "c"; else if (h === "right") st.al = "r";
+        const v = al.attrs.vertical; if (v === "top") st.va = "t"; else if (v === "center") st.va = "m";
+        if (al.attrs.wrapText === "1" || al.attrs.wrapText === "true") st.w = true; const ind = Number(al.attrs.indent); if (ind > 0) st.ind = Math.min(15, ind);
+      }
+      const id = Number(xf.attrs.numFmtId) || 0;
+      let code = fmts[id] !== undefined ? fmts[id] : id === 14 ? (locale === "it" ? "dd/mm/yyyy" : "mm/dd/yyyy") : BUILTIN[id];
+      if (code && code !== "General") { st.nf = code; dateXf[i] = isDateCode(code); }
+      return wb.styleId(st);
+    }
+    return { styleOf: i => { i = Number(i) || 0; if (i >= xfs.length) return 0; if (cache[i] === undefined) cache[i] = build(i); return cache[i]; }, isDate: i => { i = Number(i) || 0; if (i < xfs.length && cache[i] === undefined) cache[i] = build(i); return !!dateXf[i]; }, count: xfs.length };
+  }
+
+  // ------------------------------------------------------------------ a worksheet
+  const FN_RE = /([A-Za-z_][A-Za-z0-9_.]*)\(/g;
+  async function readSheet(text, ctx, sheet, report, onCells) {
+    const { shared, styles, date1904 } = ctx;
+    const head = text.slice(0, text.indexOf("<sheetData")), dataStart = text.indexOf("<sheetData"), dataEnd = text.indexOf("</sheetData>");
+    const tail = dataEnd < 0 ? "" : text.slice(dataEnd);
+    let defCol = 64, defRow = 20;
+    const fp = /<sheetFormatPr\b([^>]*)>/.exec(head); if (fp) { const a = quickAttrs(fp[1]); if (a.defaultColWidth) defCol = px(Number(a.defaultColWidth)); if (a.defaultRowHeight) defRow = Math.max(8, Math.round(Number(a.defaultRowHeight) * 4 / 3)); }
+    sheet.cols = new M.Axis(defCol, M.MAX_COLS); sheet.rows = new M.Axis(defRow, M.MAX_ROWS);
+    const pane = /<pane\b([^>]*)\/?>/.exec(head);
+    if (pane) { const a = quickAttrs(pane[1]); if (a.state === "frozen" || a.state === "frozenSplit") sheet.freeze = { rows: Math.min(1000, Number(a.ySplit) || 0), cols: Math.min(100, Number(a.xSplit) || 0) }; else if (a.xSplit || a.ySplit) report.lost.splitPanes = (report.lost.splitPanes || 0) + 1; }
+    const colsM = /<cols>([\s\S]*?)<\/cols>/.exec(head);
+    if (colsM) for (const m of colsM[1].matchAll(/<col\b([^>]*?)\/?>/g)) {
+      const a = quickAttrs(m[1]), min = Number(a.min) - 1, max = Math.min(Number(a.max) - 1, M.MAX_COLS - 1);
+      if (a.hidden === "1") report.lost.hiddenColumns = (report.lost.hiddenColumns || 0) + 1;
+      if (a.width && max - min < 2000) for (let c = min; c <= max; c++) sheet.cols.set(c, px(Number(a.width)));
+      const sid = a.style ? styles.styleOf(a.style) : 0; if (sid && max - min < 2000) for (let c = min; c <= max; c++) sheet.colStyles.set(c, sid);
+    }
+    const mergeRe = /<mergeCell\b[^>]*\bref="([^"]+)"/g; let mm;
+    const mergeText = tail.indexOf("<mergeCells") >= 0 ? tail : (text.indexOf("<mergeCells") >= 0 ? text : "");
+    while ((mm = mergeRe.exec(mergeText))) { const [a, b] = mm[1].split(":"), p = parseRef(a), q = b ? parseRef(b) : p; if (p && q && (q.r > p.r || q.c > p.c)) sheet.merges.push({ r1: p.r, c1: p.c, r2: q.r, c2: q.c }); }
+
+    if (dataStart >= 0 && dataEnd > dataStart) {
+      const sd = text.slice(dataStart, dataEnd), rowRe = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g, cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, sharedF = new Map();
+      let rm, nextRow = 0, count = 0;
+      while ((rm = rowRe.exec(sd))) {
+        const ra = quickAttrs(rm[1]), r = ra.r ? Number(ra.r) - 1 : nextRow; nextRow = r + 1;
+        if (r < 0 || r >= M.MAX_ROWS) continue;
+        if (ra.ht && (ra.customHeight === "1" || Math.abs(Number(ra.ht) * 4 / 3 - defRow) > 1)) sheet.rows.set(r, Math.max(8, Math.round(Number(ra.ht) * 4 / 3)));
+        if (ra.hidden === "1") report.lost.hiddenRows = (report.lost.hiddenRows || 0) + 1;
+        if (ra.customFormat === "1" && ra.s) { const sid = styles.styleOf(ra.s); if (sid) sheet.rowStyles.set(r, sid); }
+        if (!rm[2]) continue;
+        let cm, nextCol = 0; cellRe.lastIndex = 0;
+        const body = rm[2];
+        while ((cm = cellRe.exec(body))) {
+          const ca = quickAttrs(cm[1]);
+          let c = nextCol;
+          if (ca.r) { const p = parseRef(ca.r); if (!p) continue; c = p.c; }
+          nextCol = c + 1;
+          if (c >= M.MAX_COLS) continue;
+          const inner = cm[2] || "", t = ca.t || "n";
+          const cell = {};
+          const sid = ca.s ? styles.styleOf(ca.s) : 0; if (sid) cell.s = sid;
+          let f = null, fa = null;
+          const fm = /<f\b([^>]*?)(?:\/>|>([\s\S]*?)<\/f>)/.exec(inner);
+          if (fm) { fa = quickAttrs(fm[1]); f = fm[2] !== undefined ? X.unescape(fm[2]) : ""; }
+          const vm = /<v\b[^>]*?(?:\/>|>([\s\S]*?)<\/v>)/.exec(inner), raw = vm && vm[1] !== undefined ? vm[1] : null;
+          let v;
+          if (t === "s") v = raw !== null ? shared[Number(raw)] : undefined;
+          else if (t === "str") v = raw !== null ? X.unescapeXlsx(X.unescape(raw)) : "";
+          else if (t === "inlineStr") { const is = /<is\b[^>]*>([\s\S]*?)<\/is>/.exec(inner); v = is ? X.unescapeXlsx(X.unescape((is[1].match(/<t\b[^>]*>[\s\S]*?<\/t>/g) || []).map(x => x.replace(/^<t\b[^>]*>|<\/t>$/g, "")).join(""))) : ""; }
+          else if (t === "b") v = raw === "1";
+          else if (t === "e") v = raw !== null ? { err: X.unescape(raw) } : undefined;
+          else if (raw !== null && raw !== "") { v = Number(raw); if (!Number.isFinite(v)) v = undefined; else if (date1904 && styles.isDate(ca.s)) v += 1462; }
+          if (v !== undefined) cell.v = v;
+          if (f !== null) {
+            let formula = f;
+            if (fa.t === "shared") {
+              if (formula) sharedF.set(fa.si, { text: formula, r, c });
+              else { const master = sharedF.get(fa.si); formula = master ? (E && E.shiftFormula ? E.shiftFormula(master.text, r - master.r, c - master.c) : master.text) : ""; }
+            } else if (fa.t === "array" && fa.ref && fa.ref.includes(":")) report.lost.arrayFormulas = (report.lost.arrayFormulas || 0) + 1;
+            else if (fa.t === "dataTable") formula = "";
+            formula = formula.replace(/_xlfn\.|_xlws\./g, "");
+            if (formula) { cell.f = formula; report.formulas++; for (const fn of formula.matchAll(FN_RE)) report.functions.add(fn[1].toUpperCase()); }
+          }
+          if (cell.v !== undefined || cell.f !== undefined || cell.s) { sheet.set(r, c, cell); if (cell.v !== undefined || cell.f !== undefined) report.cells++; }
+          if (++count % 40000 === 0) { if (onCells) onCells(count); await yieldUi(); }
+        }
+      }
+    }
+    // what the sheet has that we can't keep
+    const count = re => (text.match(re) || []).length;
+    const add = (key, n) => { if (n) report.lost[key] = (report.lost[key] || 0) + n; };
+    add("dataValidations", count(/<dataValidation\b/g)); add("conditionalFormatting", count(/<conditionalFormatting\b/g)); add("hyperlinks", count(/<hyperlink\b/g)); add("tables", count(/<tablePart\b/g));
+    add("autoFilters", count(/<autoFilter\b/g)); add("protectedSheets", count(/<sheetProtection\b/g)); add("sparklines", count(/<x14:sparklineGroup\b/g)); add("groupedRows", count(/outlineLevel=/g) ? 1 : 0);
+    return { defCol, defRow };
+  }
+
+  // ------------------------------------------------------------------ drawings: pictures and charts
+  function refOf(f, sheets, home) {                       // "Sheet1!$A$2:$B$5" -> { sheet, r1, c1, r2, c2 }
+    const m = /^(?:'((?:[^']|'')+)'|([^!']+))!(.+)$/.exec(f.trim()); if (!m) return null;
+    const sheet = (m[1] ? m[1].replace(/''/g, "'") : m[2]), [a, b] = m[3].replace(/\$/g, "").split(":"), p = parseRef(a), q = b ? parseRef(b) : p;
+    return p && q ? { sheet: sheet === home ? null : sheet, r1: Math.min(p.r, q.r), c1: Math.min(p.c, q.c), r2: Math.max(p.r, q.r), c2: Math.max(p.c, q.c) } : null;
+  }
+  const CHART_KIND = { barChart: "column", bar3DChart: "column", lineChart: "line", line3DChart: "line", areaChart: "area", area3DChart: "area", pieChart: "pie", pie3DChart: "pie", doughnutChart: "doughnut", scatterChart: "scatter", radarChart: "radar", bubbleChart: "scatter", stockChart: "line", ofPieChart: "pie", surfaceChart: "column", surface3DChart: "column" };
+  function readChart(text, home, theme, report) {
+    const root = X.parse(text), plot = X.find(root, "plotArea"); if (!plot) return null;
+    const types = plot.children.filter(c => CHART_KIND[X.local(c.name)]); if (!types.length) return null;
+    if (types.length > 1) report.lost.comboCharts = (report.lost.comboCharts || 0) + 1;
+    const el = types[0], tname = X.local(el.name); let kind = CHART_KIND[tname];
+    if (/3D|bubble|stock|ofPie|surface/.test(tname)) report.lost.approximatedCharts = (report.lost.approximatedCharts || 0) + 1;
+    if (tname === "barChart" || tname === "bar3DChart") { const dir = X.child(el, "barDir"); if (dir && dir.attrs.val === "bar") kind = "bar"; }
+    const grouping = X.child(el, "grouping"), stacked = !!grouping && /stacked/i.test(grouping.attrs.val || "");
+    const textOfTitle = t => t ? X.findAll(t, "t").map(x => x.text).join("") : "";
+    const title = textOfTitle(X.child(X.child(root, "chart"), "title"));
+    const axes = X.kids(plot, "catAx").concat(X.kids(plot, "valAx"), X.kids(plot, "dateAx"));
+    let xTitle = "", yTitle = ""; for (const ax of axes) { const t = textOfTitle(X.child(ax, "title")); if (!t) continue; if (X.local(ax.name) === "valAx" && !(kind === "scatter" && !yTitle && !xTitle && axes.indexOf(ax) === 0)) yTitle = yTitle || t; else xTitle = xTitle || t; }
+    if (kind === "bar") [xTitle, yTitle] = [yTitle, xTitle];                         // in a bar chart the value axis is the horizontal one
+    const legend = X.child(X.child(root, "chart"), "legend"), pos = legend && X.child(legend, "legendPos");
+    const legendPos = !legend ? "none" : ({ b: "bottom", r: "right", t: "top", l: "left", tr: "right" })[pos && pos.attrs.val] || "right";
+    const dl = X.find(el, "dLbls"), labels = !!dl && !!X.child(dl, "showVal") && X.child(dl, "showVal").attrs.val !== "0" && X.child(dl, "showVal").attrs.val !== "false";
+    const smoothEl = X.find(el, "smooth"), smooth = !!smoothEl && smoothEl.attrs.val !== "0" && smoothEl.attrs.val !== "false";
+    const fillOf = sp => { const sf = sp && X.find(sp, "solidFill"); if (!sf) return null; const c = sf.children[0]; if (!c) return null; if (X.local(c.name) === "srgbClr") return "#" + c.attrs.val.toLowerCase(); if (X.local(c.name) === "schemeClr") { const i = ({ accent1: 4, accent2: 5, accent3: 6, accent4: 7, accent5: 8, accent6: 9, dk1: 1, lt1: 0, dk2: 3, lt2: 2 })[c.attrs.val]; return i !== undefined ? "#" + (theme || THEME)[i].toLowerCase() : null; } return null; };
+    const sers = X.kids(el, "ser"), series = [], colors = []; let catRef = null, anyRef = false;
+    sers.forEach((ser, i) => {
+      const fOf = (n, sub) => { const e = X.child(ser, n), f = e && X.find(e, "f"); return f ? refOf(f.text, null, home) : null; };
+      const tx = X.child(ser, "tx"), txf = tx && X.find(tx, "f"), txv = tx && (X.find(tx, "v") || null);
+      const name = txf ? refOf(txf.text, null, home) : (txv ? txv.text : `Series ${i + 1}`);
+      const val = fOf(kind === "scatter" ? "yVal" : "val"), cat = fOf(kind === "scatter" ? "xVal" : "cat");
+      if (!val) { report.lost.chartLiterals = (report.lost.chartLiterals || 0) + 1; return; }
+      anyRef = true; if (cat && !catRef) catRef = cat;
+      series.push({ name, val, cat: kind === "scatter" ? cat : undefined });
+      const c = fillOf(X.child(ser, "spPr")); if (c) colors[series.length - 1] = c;
+    });
+    if (kind === "pie" || kind === "doughnut") for (const dp of X.kids(sers[0], "dPt")) { const idx = Number((X.child(dp, "idx") || { attrs: {} }).attrs.val), c = fillOf(X.child(dp, "spPr")); if (c && Number.isFinite(idx)) colors[idx] = c; }
+    if (!anyRef) return null;
+    // the bounding block of everything the chart points at
+    const refs = []; for (const s of series) { if (s.val) refs.push(s.val); if (s.cat) refs.push(s.cat); if (s.name && typeof s.name === "object") refs.push(s.name); } if (catRef) refs.push(catRef);
+    const range = { sheet: refs[0].sheet, r1: Math.min(...refs.map(r => r.r1)), c1: Math.min(...refs.map(r => r.c1)), r2: Math.max(...refs.map(r => r.r2)), c2: Math.max(...refs.map(r => r.c2)) };
+    return { type: "chart", kind, stacked, range, sources: { cat: kind === "scatter" ? null : catRef, series: series.map(s => ({ name: s.name, val: s.val, x: s.cat })) }, title, xTitle, yTitle, legend: legendPos, labels, smooth, colors: colors.filter(Boolean).length ? colors : undefined, headRow: true, headCol: true };
+  }
+
+  async function readDrawing(zip, part, sheet, home, ctx, report) {
+    const f = zip.file(part); if (!f) return [];
+    const rels = await relsOf(zip, part), root = X.parse(await f.async("string")), out = [];
+    const emuPx = n => Math.round(Number(n) / EMU);
+    const xOf = (c, off) => sheet.cols.offset(Math.min(Number(c), M.MAX_COLS - 1)) + emuPx(off || 0), yOf = (r, off) => sheet.rows.offset(Math.min(Number(r), M.MAX_ROWS - 1)) + emuPx(off || 0);
+    for (const a of root.children) {
+      const kind = X.local(a.name); if (!/Anchor$/.test(kind)) continue;
+      const from = X.child(a, "from"), to = X.child(a, "to"), ext = X.child(a, "ext");
+      const num = (el, n) => Number(X.textOf(X.child(el, n))) || 0;
+      let r = 0, c = 0, dx = 0, dy = 0, w = 320, h = 200;
+      if (from) { r = num(from, "row"); c = num(from, "col"); dx = emuPx(num(from, "colOff")); dy = emuPx(num(from, "rowOff")); }
+      if (kind === "twoCellAnchor" && to) { w = xOf(num(to, "col"), num(to, "colOff")) - xOf(c, num(from, "colOff")); h = yOf(num(to, "row"), num(to, "rowOff")) - yOf(r, num(from, "rowOff")); }
+      else if (ext) { w = emuPx(ext.attrs.cx); h = emuPx(ext.attrs.cy); }
+      if (kind === "absoluteAnchor") { const pos = X.child(a, "pos"); if (pos) { const ax = emuPx(pos.attrs.x), ay = emuPx(pos.attrs.y); c = sheet.cols.indexAt(ax); r = sheet.rows.indexAt(ay); dx = ax - sheet.cols.offset(c); dy = ay - sheet.rows.offset(r); } }
+      const base = { r, c, dx, dy, w: Math.max(20, w), h: Math.max(20, h) };
+      const pic = X.child(a, "pic"), gf = X.child(a, "graphicFrame");
+      if (pic) {
+        const blip = X.find(pic, "blip"), rid = blip && (blip.attrs["r:embed"] || blip.attrs["r:link"]), rel = rid && rels[rid], pr = X.find(pic, "cNvPr");
+        const mime = rel && mimeOf(rel.target), file = rel && zip.file(rel.target);
+        if (!file || !mime) { report.lost.unsupportedPictures = (report.lost.unsupportedPictures || 0) + 1; continue; }
+        const bytes = await file.async("uint8array");
+        out.push({ type: "image", ...base, src: `data:${mime};base64,${b64(bytes)}`, name: (pr && pr.attrs.name) || rel.target.split("/").pop(), alt: (pr && pr.attrs.descr) || "" });
+        report.images++;
+      } else if (gf) {
+        const ch = X.find(gf, "chart"), rid = ch && ch.attrs["r:id"], rel = rid && rels[rid], file = rel && zip.file(rel.target);
+        if (!file) { report.lost.unsupportedObjects = (report.lost.unsupportedObjects || 0) + 1; continue; }
+        let spec = null; try { spec = readChart(await file.async("string"), home, ctx.theme, report); } catch (e) { spec = null; }
+        if (!spec) { report.lost.unsupportedCharts = (report.lost.unsupportedCharts || 0) + 1; continue; }
+        out.push({ ...spec, ...base }); report.charts++;
+      } else if (X.child(a, "sp") || X.child(a, "grpSp") || X.child(a, "cxnSp")) report.lost.shapes = (report.lost.shapes || 0) + 1;
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ the whole file
+  async function read(bytes, options) {
+    options = options || {};
+    const JSZip = options.JSZip || (typeof self !== "undefined" ? self.JSZip : undefined) || (typeof globalThis !== "undefined" ? globalThis.JSZip : undefined);
+    if (!JSZip) throw new ReadError("no-zip-library", "The zip library isn't loaded");
+    const report = { sheets: 0, cells: 0, formulas: 0, images: 0, charts: 0, lost: {}, unknownFunctions: [], warnings: [], functions: new Set() };
+    let zip;
+    try { zip = await JSZip.loadAsync(bytes); } catch (e) { throw new ReadError("not-a-zip", "This isn't an .xlsx file (it can't be opened as a zip)."); }
+    const text = async name => { const f = zip.file(name); return f ? f.async("string") : null; };
+    let wbPath = "xl/workbook.xml";
+    const rootRels = await text("_rels/.rels");
+    if (rootRels) { try { const rel = X.kids(X.parse(rootRels), "Relationship").find(r => /officeDocument$/.test(r.attrs.Type || "")); if (rel) wbPath = resolve("", rel.attrs.Target); } catch (e) { /* fall back */ } }
+    const wbText = await text(wbPath);
+    if (wbText === null) throw new ReadError("no-workbook", "This zip has no workbook inside, so it isn't a spreadsheet.");
+    let wbXml; try { wbXml = X.parse(wbText); } catch (e) { throw new ReadError("bad-xml", "The workbook part of this file is damaged."); }
+    const wbRels = await relsOf(zip, wbPath), date1904 = !!X.child(wbXml, "workbookPr") && /^(1|true)$/.test(X.child(wbXml, "workbookPr").attrs.date1904 || "");
+    report.date1904 = date1904;
+    const names = Object.keys(zip.files);
+    const lost = report.lost, addLost = (k, n) => { if (n) lost[k] = (lost[k] || 0) + n; };
+    addLost("definedNames", X.kids(X.child(wbXml, "definedNames"), "definedName").filter(d => !/^_xlnm\./.test(d.attrs.name || "")).length);
+    addLost("comments", names.filter(n => /^xl\/comments\d*\.xml$/.test(n)).length); addLost("pivotTables", names.filter(n => /^xl\/pivotTables\//.test(n) && /\.xml$/.test(n)).length);
+    addLost("macros", names.filter(n => /vbaProject\.bin$/.test(n)).length); addLost("externalLinks", names.filter(n => /^xl\/externalLinks\//.test(n) && /\.xml$/.test(n)).length); addLost("slicers", names.filter(n => /^xl\/slicers\//.test(n) && /\.xml$/.test(n)).length);
+    // theme colours
+    let theme = null;
+    const themeText = await text("xl/theme/theme1.xml");
+    if (themeText) { try { const th = X.find(X.parse(themeText), "clrScheme"); if (th) { const get = n => { const e = X.child(th, n), c = e && e.children[0]; return c ? (c.attrs.val || c.attrs.lastClr) : null; }; const arr = [get("lt1"), get("dk1"), get("lt2"), get("dk2"), get("accent1"), get("accent2"), get("accent3"), get("accent4"), get("accent5"), get("accent6"), get("hlink"), get("folHlink")]; theme = arr.map((c, i) => (c || THEME[i]).toUpperCase()); } } catch (e) { theme = null; } }
+    const wb = new M.Workbook([new M.Sheet("tmp")]);                // a model to hold the style table and the sheets
+    const sharedText = await text("xl/sharedStrings.xml"), shared = sharedText ? readSharedStrings(sharedText) : [];
+    let styles;
+    const stylesText = await text("xl/styles.xml");
+    try { styles = stylesText ? readStyles(stylesText, theme, wb, options.locale) : null; } catch (e) { report.warnings.push("styles-damaged"); }
+    if (!styles) styles = { styleOf: () => 0, isDate: () => false };
+    const ctx = { shared, styles, date1904, theme };
+    const sheets = [], sheetEls = X.kids(X.child(wbXml, "sheets"), "sheet");
+    if (!sheetEls.length) throw new ReadError("no-sheets", "This workbook has no sheets.");
+    let done = 0;
+    for (const el of sheetEls) {
+      const rid = el.attrs["r:id"] || el.attrs.id, rel = wbRels[rid];
+      const sheet = new M.Sheet(String(el.attrs.name || `Sheet${sheets.length + 1}`).slice(0, 31) || `Sheet${sheets.length + 1}`);
+      sheets.push(sheet);
+      if (el.attrs.state === "hidden" || el.attrs.state === "veryHidden") lost.hiddenSheets = (lost.hiddenSheets || 0) + 1;
+      if (!rel || rel.type === "chartsheet" || rel.type === "dialogsheet") { if (rel && rel.type !== "worksheet") lost.chartSheets = (lost.chartSheets || 0) + 1; continue; }
+      const sheetText = await text(rel.target);
+      if (sheetText === null) { report.warnings.push("missing-sheet:" + sheet.name); continue; }
+      try {
+        await readSheet(sheetText, ctx, sheet, report, n => options.onProgress && options.onProgress((done + 0.5) / sheetEls.length, n));
+        const rels = await relsOf(zip, rel.target), drawingRid = (/<drawing\b[^>]*r:id="([^"]+)"/.exec(sheetText) || [])[1];
+        if (drawingRid && rels[drawingRid]) sheet.objects = (await readDrawing(zip, rels[drawingRid].target, sheet, sheet.name, ctx, report)).map((o, i) => M.cleanObject({ ...o, id: `o${i + 1}` })).filter(Boolean);
+        if (/<legacyDrawing\b/.test(sheetText) && !lost.comments) lost.comments = 1;
+      } catch (e) {
+        if (e instanceof ReadError) throw e;
+        report.warnings.push(`damaged-sheet:${sheet.name}:${e.message}`); sheet.cells.clear();
+      }
+      done++; if (options.onProgress) options.onProgress(done / sheetEls.length, report.cells);
+    }
+    // unique object ids across the workbook
+    let n = 1; for (const sh of sheets) for (const o of sh.objects) o.id = "o" + n++;
+    // functions HyadeCalc doesn't know
+    if (E && E.functions) report.unknownFunctions = [...report.functions].filter(f => !E.functions[f]).sort();
+    report.functions = [...report.functions].sort();
+    report.sheets = sheets.length;
+    const out = new M.Workbook(sheets);
+    out.styles = wb.styles; out._styleIds = wb._styleIds;
+    return { doc: out.toJSON(), report };
+  }
+
+  return { read, ReadError, readSharedStrings, colorOf, tinted, resolve, parseRef, BUILTIN };
+});

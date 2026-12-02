@@ -183,6 +183,8 @@
       if (Object.keys(cols).length) o.cols = cols;
       if (this.colStyles.size) o.colStyles = Object.fromEntries(this.colStyles);
       if (this.rowStyles.size) o.rowStyles = Object.fromEntries(this.rowStyles);
+      if (this.cols.def !== 88) o.colWidth = this.cols.def;
+      if (this.rows.def !== 20) o.rowHeight = this.rows.def;
       if (this.objects.length) o.objects = this.objects.map(x => ({ ...x }));
       if (this.merges.length) o.merges = this.merges.map(m => [m.r1, m.c1, m.r2, m.c2]);
       if (this.freeze.rows || this.freeze.cols) o.freeze = { ...this.freeze };
@@ -190,6 +192,8 @@
     }
     static fromJSON(o) {
       const sheet = new Sheet(typeof o.name === "string" && o.name ? o.name : "Sheet1");
+      if (Number.isFinite(o.colWidth) && o.colWidth >= 8 && o.colWidth <= 1200) sheet.cols = new Axis(o.colWidth, MAX_COLS);
+      if (Number.isFinite(o.rowHeight) && o.rowHeight >= 8 && o.rowHeight <= 800) sheet.rows = new Axis(o.rowHeight, MAX_ROWS);
       for (const [ref, cell] of Object.entries(o.cells || {})) { const p = parseRef(ref); if (p && cell && typeof cell === "object") sheet.set(p.r, p.c, { ...cell }); }
       sheet.rows.load(o.rows); sheet.cols.load(o.cols);
       for (const [k, v] of Object.entries(o.colStyles || {})) if (v) sheet.colStyles.set(Number(k), v);
