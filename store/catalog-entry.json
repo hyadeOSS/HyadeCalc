@@ -1,0 +1,9 @@
+{
+  "id": "hyadecalc",
+  "title": "HyadeCalc",
+  "developer": "hyadeOSS",
+  "desc": "A fast, offline spreadsheet for hyadeOS: formulas and dynamic arrays, charts, pivot tables, .xlsx and .csv, printing and PDF.",
+  "eula": "HyadeCalc is a free and open-source spreadsheet for hyadeOS. It is licensed under the Apache License, Version 2.0. You can use this software freely, but you must give credit to the original creators and comply with the terms of the license. You can obtain a copy of the license at http://www.apache.org/licenses/LICENSE-2.0. \r\nThis project uses open-source and free fonts sourced from Google Fonts. Google Fonts is a trademark of Google LLC. For privacy information, please refer to https://developers.google.com/fonts/faq/privacy.\r\n\r\nRequirements:\r\n- Runtime and full DE access.",
+  "repoUrl": "https://github.com/hyadeOSS/hyadecalc.git",
+  "icon": "https://raw.githubusercontent.com/hyadeOSS/hyadecalc/refs/heads/main/icon.png"
+}
