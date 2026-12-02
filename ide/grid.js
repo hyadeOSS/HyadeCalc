@@ -302,6 +302,15 @@
       });
     }
 
+    // the AutoFilter's drop-down buttons on the header row
+    { const f = sh.filter;
+      if (f && f.r1 >= ra && f.r1 <= rb) for (let c = Math.max(ca, f.c1); c <= Math.min(cb, f.c2); c++) {
+        const b = filterBtn(c); if (!b) continue;
+        const on = !!(f.cols[c]);
+        ctx.fillStyle = on ? colors.accent : colors.head; ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 3); ctx.fill();
+        ctx.strokeStyle = on ? colors.accent : colors.line; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 3); ctx.stroke();
+        ctx.fillStyle = on ? "#fff" : colors.headText; ctx.beginPath(); ctx.moveTo(b.x + 4, b.y + 6); ctx.lineTo(b.x + b.w - 4, b.y + 6); ctx.lineTo(b.x + b.w / 2, b.y + 11); ctx.closePath(); ctx.fill();
+      } }
     // selection border and active cell
     ctx.strokeStyle = colors.accent; ctx.lineWidth = 1.5;
     ctx.strokeRect(sx1 + 0.5, sy1 + 0.5, sx2 - sx1 - 1, sy2 - sy1 - 1);
@@ -396,6 +405,15 @@
     if (extend) setSelection(anchor, { r, c }); else setSelection({ r, c });
   }
 
+  // the drop-down button of an AutoFilter column (null when the column is too narrow)
+  function filterBtn(c) {
+    const f = sheet().filter; if (!f) return null;
+    const x2 = colRight(c), w = x2 - colX(c), y2 = rowBottom(f.r1), h = y2 - rowY(f.r1);
+    if (w < 34 || h < 16) return null;
+    return { x: x2 - 19, y: y2 - 19, w: 16, h: 16 };
+  }
+  G.filterButtonRect = c => { const b = filterBtn(c); if (!b) return null; const o = scroll.getBoundingClientRect(); return { left: o.left + b.x, right: o.left + b.x + b.w, top: o.top + b.y, bottom: o.top + b.y + b.h }; };
+
   // ------------------------------------------------------------------ hit testing
   function pointer(event) {
     const box = scroll.getBoundingClientRect();
@@ -433,6 +451,8 @@
     }
     if (G.editing && !commitEdit(0, 0)) { event.preventDefault(); return; }
     scroll.focus({ preventScroll: true });
+    { const f = sheet().filter;
+      if (f && h.kind === "cell" && h.r === f.r1 && h.c >= f.c1 && h.c <= f.c2) { const b = filterBtn(h.c); if (b && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h && G.onFilterButton) { event.preventDefault(); G.onFilterButton(h.c); return; } } }
     if (h.kind === "col-edge") { drag = { kind: "resize-col", c: h.c, start: event.clientX, before: sheet().cols.size(h.c) }; event.preventDefault(); return; }
     if (h.kind === "row-edge") { drag = { kind: "resize-row", r: h.r, start: event.clientY, before: sheet().rows.size(h.r) }; event.preventDefault(); return; }
     if (h.kind === "corner") { setSelection({ r: 0, c: 0 }, { r: MAX_ROWS - 1, c: MAX_COLS - 1 }, true); return; }
@@ -673,7 +693,7 @@
   G.undo = () => { const g = G.wb.undo(); if (g) afterHistory(g); return !!g; };
   G.redo = () => { const g = G.wb.redo(); if (g) afterHistory(g); return !!g; };
   function afterHistory(group) {
-    if ((group.sizes && group.sizes.length) || group.struct || (group.hides && group.hides.length)) layout();
+    if ((group.sizes && group.sizes.length) || group.struct || (group.hides && group.hides.length) || (group.filters && group.filters.length)) layout();
     if ((group.merges && group.merges.length) || (group.freezes && group.freezes.length)) setSelection({ ...anchor }, null, true);
     const first = group.cells && group.cells[0];
     if (first && first.sheet === G.sheetIndex) setSelection({ r: first.r, c: first.c });

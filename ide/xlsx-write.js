@@ -135,7 +135,8 @@
     }
     // rows and cells
     out += "<sheetData>";
-    const rowsToWrite = new Set(cells.map(c => c[0])); for (const r of rowSize.keys()) rowsToWrite.add(r); for (const r of rowStyle.keys()) rowsToWrite.add(r); const hiddenRows = new Set(sh.hiddenRows || []); for (const r of hiddenRows) rowsToWrite.add(r);
+    const rowsToWrite = new Set(cells.map(c => c[0])); for (const r of rowSize.keys()) rowsToWrite.add(r); for (const r of rowStyle.keys()) rowsToWrite.add(r); const hiddenRows = new Set(sh.hiddenRows || []);
+    if (sh.filter) { const f = sh.filter, active = Object.entries(f.cols || {}).map(([c, v]) => [Number(c), new Set(v.show)]); const key = v => v == null ? "" : typeof v === "object" && v.err ? v.err : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : String(v); for (let r = f.r1 + 1; r <= f.r2 && active.length; r++) for (const [c, show] of active) { const x = (sh.cells || {})[ref(r, c)]; if (!show.has(key(x ? x.v : null))) { hiddenRows.add(r); break; } } } for (const r of hiddenRows) rowsToWrite.add(r);
     const rowList = [...rowsToWrite].sort((a, b) => a - b); let ci = 0;
     for (const r of rowList) {
       const attrs = `r="${r + 1}"${rowSize.has(r) ? ` ht="${+(rowSize.get(r) * 0.75).toFixed(4)}" customHeight="1"` : ""}${rowStyle.has(r) ? ` s="${rowStyle.get(r)}" customFormat="1"` : ""}${hiddenRows.has(r) ? ' hidden="1"' : ""}`;
@@ -159,6 +160,11 @@
       out += `<row ${attrs}>${row}</row>`;
     }
     out += "</sheetData>";
+    if (sh.filter) {
+      const f = sh.filter, ref = `${colName(f.c1)}${f.r1 + 1}:${colName(f.c2)}${f.r2 + 1}`;
+      const cols = Object.entries(f.cols || {}).map(([c, v]) => { const blank = v.show.includes(""), vals = v.show.filter(x => x !== ""); return `<filterColumn colId="${Number(c) - f.c1}"><filters${blank ? ' blank="1"' : ""}>${vals.map(x => `<filter val="${escA(x)}"/>`).join("")}</filters></filterColumn>`; });
+      out += cols.length ? `<autoFilter ref="${ref}">${cols.join("")}</autoFilter>` : `<autoFilter ref="${ref}"/>`;
+    }
     const merges = sh.merges || [];
     if (merges.length) out += `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${ref(m[0], m[1])}:${ref(m[2], m[3])}"/>`).join("")}</mergeCells>`;
     out += pp.options + pp.margins + pp.setup + pp.hf;

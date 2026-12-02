@@ -124,6 +124,11 @@ window.HyadeCalc.strings = {
     "hc.struct.refused": "Non si può fare: sposterebbe dei dati oltre la fine del foglio.", "hc.struct.select-first": "Seleziona prima intere righe o colonne (clicca su un numero di riga o su una lettera di colonna).",
     "hc.struct.ins-above": "Inserisci righe sopra", "hc.struct.ins-below": "Inserisci righe sotto", "hc.struct.ins-left": "Inserisci colonne a sinistra", "hc.struct.ins-right": "Inserisci colonne a destra",
     "hc.struct.del-rows": "Elimina righe", "hc.struct.del-cols": "Elimina colonne", "hc.struct.hide-rows": "Nascondi righe", "hc.struct.hide-cols": "Nascondi colonne", "hc.struct.show-rows": "Mostra righe nascoste", "hc.struct.show-cols": "Mostra colonne nascoste",
+    "hc.sort.nothing": "Clicca prima dentro i dati (o selezionali), poi ordina.", "hc.sort.merged": "Nel blocco ci sono celle unite: non si può ordinare.", "hc.sort.title": "Ordina", "hc.sort.column": "Colonna {name}", "hc.sort.asc": "A → Z (dal più piccolo)", "hc.sort.desc": "Z → A (dal più grande)",
+    "hc.sort.by": "Ordina per", "hc.sort.then": "Poi per", "hc.sort.remove": "Togli il livello", "hc.sort.add": "Aggiungi livello", "hc.sort.has-header": "I miei dati hanno le intestazioni", "hc.sort.range": "Ordino {range}", "hc.sort.do": "Ordina", "hc.sort.custom": "Ordina…",
+    "hc.sort.quick-asc": "Ordina A → Z", "hc.sort.quick-desc": "Ordina Z → A", "hc.filter.toggle": "Filtro", "hc.filter.nothing": "Clicca prima dentro i dati (con la riga delle intestazioni).", "hc.filter.blanks": "(Vuote)", "hc.filter.search": "Cerca", "hc.filter.more": "Altri {n}: usa la ricerca.",
+    "hc.filter.no-match": "Nessuna corrispondenza", "hc.filter.sort-asc": "Ordina A → Z", "hc.filter.sort-desc": "Ordina Z → A", "hc.filter.all": "(Seleziona tutto)", "hc.filter.clear": "Cancella filtro", "hc.data.menu": "Strumenti dati", "hc.data.label": "Dati",
+    "hc.filter.remove": "Rimuovi il filtro", "hc.filter.add": "Aggiungi un filtro", "hc.filter.clear-all": "Cancella tutti i filtri",
     "hc.time.minutes": "{n} min fa",
     "hc.time.hours": "{n} h fa",
     "hc.time.days": "{n} g fa"

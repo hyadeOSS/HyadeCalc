@@ -66,6 +66,12 @@ const roundTrip = async (doc) => { const { bytes, report } = await W.write(doc, 
     const { bytes, wb } = await roundTrip(doc); fs.writeFileSync(path.join(out, "hidden.xlsx"), bytes);
     eq(wb.sheet(0).rows.hiddenList(), [1, 5]); eq(wb.sheet(0).cols.hiddenList(), [1, 2]); eq(wb.sheet(0).cols.shownSize(1), 120);
   });
+  await test("an AutoFilter with chosen values survives a round trip; hidden rows are written", async () => {
+    const cells = { A1: { v: "Name" }, B1: { v: "Qty" }, A2: { v: "pear" }, B2: { v: 3 }, A3: { v: "Apple" }, B3: { v: 10 }, A4: { v: "fig" }, B4: { v: 3 } };
+    const doc = { sheets: [{ name: "S", cells, filter: { r1: 0, c1: 0, r2: 3, c2: 1, cols: { 1: { show: ["3"] } } } }] };
+    const { bytes, wb } = await roundTrip(doc); fs.writeFileSync(path.join(out, "filter.xlsx"), bytes);
+    eq(wb.sheet(0).filter, { r1: 0, c1: 0, r2: 3, c2: 1, cols: { 1: { show: ["3"] } } }); eq([...wb.sheet(0).rows.fil], [2]); eq(wb.sheet(0).rows.hiddenList(), []);
+  });
   await test("empty workbook still gives a valid package", async () => {
     const { bytes } = await W.write({ sheets: [] }, { JSZip }); const z = await JSZip.loadAsync(bytes);
     for (const p of ["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/styles.xml", "xl/worksheets/sheet1.xml"]) assert.ok(z.file(p), p);

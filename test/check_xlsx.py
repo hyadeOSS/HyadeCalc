@@ -40,6 +40,13 @@ if os.path.exists(f):
     ws = openpyxl.load_workbook(f).worksheets[0]
     ok(ws.row_dimensions[2].hidden and ws.row_dimensions[6].hidden and not ws.row_dimensions[1].hidden, "hidden rows seen by openpyxl")
     ok(ws.column_dimensions["B"].hidden and ws.column_dimensions["C"].hidden, "hidden columns seen by openpyxl")
+f = os.path.join(d, "filter.xlsx")
+if os.path.exists(f):
+    ws = openpyxl.load_workbook(f).worksheets[0]
+    ok(ws.auto_filter.ref == "A1:B4", f"autofilter ref {ws.auto_filter.ref}")
+    fc = ws.auto_filter.filterColumn
+    ok(len(fc) == 1 and fc[0].colId == 1 and list(fc[0].filters.filter) == ["3"], "filter column kept the value 3")
+    ok(ws.row_dimensions[3].hidden and not ws.row_dimensions[2].hidden, "the filtered-out row is hidden")
 # LibreOffice: open, recalc and convert to CSV and PDF
 soffice = subprocess.run("which soffice libreoffice", shell=True, capture_output=True, text=True).stdout.split()
 if soffice:

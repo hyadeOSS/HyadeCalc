@@ -240,7 +240,24 @@
     const count = re => (text.match(re) || []).length;
     const add = (key, n) => { if (n) report.lost[key] = (report.lost[key] || 0) + n; };
     add("dataValidations", count(/<dataValidation\b/g)); add("conditionalFormatting", count(/<conditionalFormatting\b/g)); add("hyperlinks", count(/<hyperlink\b/g)); add("tables", count(/<tablePart\b/g));
-    add("autoFilters", count(/<autoFilter\b/g)); add("protectedSheets", count(/<sheetProtection\b/g)); add("sparklines", count(/<x14:sparklineGroup\b/g)); add("groupedRows", count(/outlineLevel=/g) ? 1 : 0);
+    { // an AutoFilter on the sheet itself (not on a table): its block and the values left showing
+      const af = /<autoFilter\b([^>]*?)(\/>|>([\s\S]*?)<\/autoFilter>)/.exec(tail);
+      if (af) {
+        const a = quickAttrs(af[1]), rg = a.ref ? M.parseRange(a.ref) : null, cols = {};
+        if (rg && rg.r2 > rg.r1) {
+          for (const fc of (af[3] || "").matchAll(/<filterColumn\b([^>]*)>([\s\S]*?)<\/filterColumn>/g)) {
+            const fa = quickAttrs(fc[1]), id = rg.c1 + Number(fa.colId), fl = /<filters\b([^>]*)>([\s\S]*?)<\/filters>/.exec(fc[2]);
+            if (!fl || !Number.isInteger(id)) { report.lost.filterConditions = (report.lost.filterConditions || 0) + 1; continue; }
+            const show = []; if (/blank="(1|true)"/.test(fl[1])) show.push("");
+            for (const m of fl[2].matchAll(/<filter\b[^>]*val="([^"]*)"/g)) show.push(X.unescape(m[1]));
+            cols[id] = { show };
+          }
+          const f = M.cleanFilter({ ...rg, cols });
+          if (f) { sheet.filter = f; for (let r = f.r1 + 1; r <= f.r2; r++) sheet.rows.hid.delete(r); }      // those rows are hidden by the filter, not by hand
+        } else report.lost.autoFilters = (report.lost.autoFilters || 0) + 1;
+      }
+    }
+    add("protectedSheets", count(/<sheetProtection\b/g)); add("sparklines", count(/<x14:sparklineGroup\b/g)); add("groupedRows", count(/outlineLevel=/g) ? 1 : 0);
     return { defCol, defRow };
   }
 

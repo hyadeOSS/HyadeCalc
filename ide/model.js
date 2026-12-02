@@ -57,11 +57,11 @@
   const cloneObject = o => ({ ...o, range: o.range && { ...o.range }, sources: o.sources && JSON.parse(JSON.stringify(o.sources)) });
 
   class Axis {
-    constructor(def, count) { this.def = def; this.count = count; this.over = new Map(); this.hid = new Set(); this._dirty = true; this._keys = []; this._cum = []; }
+    constructor(def, count) { this.def = def; this.count = count; this.over = new Map(); this.hid = new Set(); this.fil = new Set(); this._dirty = true; this._keys = []; this._cum = []; }
     // size of item i; hidden items take no room
-    _eff(i) { return this.hid.has(i) ? 0 : this.over.has(i) ? this.over.get(i) : this.def; }
+    _eff(i) { return this.hid.has(i) || this.fil.has(i) ? 0 : this.over.has(i) ? this.over.get(i) : this.def; }
     _build() {
-      const keys = new Set(this.over.keys()); for (const k of this.hid) keys.add(k);
+      const keys = new Set(this.over.keys()); for (const k of this.hid) keys.add(k); for (const k of this.fil) keys.add(k);
       this._keys = [...keys].sort((a, b) => a - b);
       let sum = 0;
       this._cum = this._keys.map(k => (sum += this._eff(k) - this.def));   // _cum[j]: extra size of overrides 0..j
@@ -72,6 +72,7 @@
     shownSize(i) { return this.over.has(i) ? this.over.get(i) : this.def; }
     set(i, size) { if (size === this.def) this.over.delete(i); else this.over.set(i, size); this._dirty = true; }
     isHidden(i) { return this.hid.has(i); }
+    isFiltered(i) { return this.fil.has(i); }
     setHidden(i, hidden) { if (hidden) this.hid.add(i); else this.hid.delete(i); this._dirty = true; }
     hiddenList() { return [...this.hid].sort((a, b) => a - b); }
     // top of item i
@@ -97,8 +98,8 @@
       this._dirty = true;
     }
     // a copy of the sizes (for undo of structure changes)
-    snapshot() { return { over: new Map(this.over), hid: new Set(this.hid) }; }
-    restore(snap) { this.over = new Map(snap.over); this.hid = new Set(snap.hid); this._dirty = true; }
+    snapshot() { return { over: new Map(this.over), hid: new Set(this.hid), fil: new Set(this.fil) }; }
+    restore(snap) { this.over = new Map(snap.over); this.hid = new Set(snap.hid); this.fil = new Set(snap.fil || []); this._dirty = true; }
   }
 
   // ------------------------------------------------------------------ typing into a cell
@@ -194,8 +195,44 @@
     return Object.keys(out).length ? out : null;
   }
 
+  // An AutoFilter: the block (its first row holds the headers) and, per column, the values still shown
+  function cleanFilter(f) {
+    if (!f || typeof f !== "object" || ![f.r1, f.c1, f.r2, f.c2].every(Number.isInteger) || f.r1 < 0 || f.c1 < 0 || f.r2 <= f.r1 || f.c2 < f.c1 || f.r2 >= MAX_ROWS || f.c2 >= MAX_COLS) return null;
+    const out = { r1: f.r1, c1: f.c1, r2: f.r2, c2: f.c2, cols: {} };
+    for (const [k, v] of Object.entries(f.cols || {})) { const c = Number(k); if (Number.isInteger(c) && c >= f.c1 && c <= f.c2 && v && Array.isArray(v.show)) out.cols[c] = { show: v.show.filter(x => typeof x === "string").slice(0, 5000) }; }
+    return out;
+  }
+  // how a value is listed in a filter and compared in a sort
+  const filterKey = v => v == null ? "" : typeof v === "object" && v.err ? v.err : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : String(v);
+  // Excel's order: numbers, then text, then logical values, then errors; blanks always last
+  const rankOf = v => v == null || v === "" ? 4 : typeof v === "number" ? 0 : typeof v === "string" ? 1 : typeof v === "boolean" ? 2 : 3;
+  function compareValues(a, b, desc) {
+    const ra = rankOf(a), rb = rankOf(b);
+    if (ra === 4 || rb === 4) return ra === rb ? 0 : ra === 4 ? 1 : -1;            // blanks last, whichever way
+    let d;
+    if (ra !== rb) d = ra - rb;
+    else if (ra === 0) d = a - b;
+    else if (ra === 1) { const x = a.toLowerCase(), y = b.toLowerCase(); d = x < y ? -1 : x > y ? 1 : 0; }
+    else if (ra === 2) d = (a ? 1 : 0) - (b ? 1 : 0);
+    else d = String(a.err).localeCompare(String(b.err));
+    return desc ? -d : d;
+  }
+  // the block of filled cells around (r, c), as Ctrl+A would select it
+  function regionAround(sheet, r, c) {
+    const has = (rr, cc) => rr >= 0 && cc >= 0 && rr < MAX_ROWS && cc < MAX_COLS && !!sheet.get(rr, cc) && (sheet.get(rr, cc).v != null && sheet.get(rr, cc).v !== "" || sheet.get(rr, cc).f != null);
+    let r1 = r, r2 = r, c1 = c, c2 = c, grew = true, guard = 0;
+    while (grew && guard++ < 2000) {
+      grew = false;
+      const rowHas = rr => { for (let cc = c1 - 1; cc <= c2 + 1; cc++) if (has(rr, cc)) return true; return false; };
+      const colHas = cc => { for (let rr = r1 - 1; rr <= r2 + 1; rr++) if (has(rr, cc)) return true; return false; };
+      if (r1 > 0 && rowHas(r1 - 1)) { r1--; grew = true; } if (r2 < MAX_ROWS - 1 && rowHas(r2 + 1)) { r2++; grew = true; }
+      if (c1 > 0 && colHas(c1 - 1)) { c1--; grew = true; } if (c2 < MAX_COLS - 1 && colHas(c2 + 1)) { c2++; grew = true; }
+    }
+    return has(r, c) || r1 !== r2 || c1 !== c2 ? { r1, c1, r2, c2 } : { r1: r, c1: c, r2: r, c2: c };
+  }
+
   class Sheet {
-    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; this.objects = []; this.page = null; }
+    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; this.objects = []; this.page = null; this.filter = null; }
     get(r, c) { return this.cells.get(key(r, c)) || null; }
     // a cell exists while it holds a value, a formula or a style
     set(r, c, cell) { if (cell == null || (cell.v == null && cell.f == null && !cell.s)) this.cells.delete(key(r, c)); else this.cells.set(key(r, c), cell); }
@@ -227,6 +264,7 @@
       if (this.merges.length) o.merges = this.merges.map(m => [m.r1, m.c1, m.r2, m.c2]);
       if (this.freeze.rows || this.freeze.cols) o.freeze = { ...this.freeze };
       if (this.page) o.page = this.page;
+      if (this.filter) o.filter = this.filter;
       return o;
     }
     static fromJSON(o) {
@@ -241,6 +279,7 @@
       for (const x of o.objects || []) { const clean = cleanObject(x); if (clean) sheet.objects.push(clean); }
       if (o.freeze) sheet.freeze = { rows: Math.max(0, Math.min(1000, o.freeze.rows | 0)), cols: Math.max(0, Math.min(100, o.freeze.cols | 0)) };
       const page = cleanPage(o.page); if (page) sheet.page = page;
+      const filter = cleanFilter(o.filter); if (filter) sheet.filter = filter;
       return sheet;
     }
   }
@@ -249,7 +288,7 @@
   // A group is one user action: { cells: [{ sheet, r, c, before, after }], sizes: [{ sheet, axis, index, before, after }] }.
   class History {
     constructor(limit) { this.limit = limit || 500; this.undoStack = []; this.redoStack = []; }
-    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length) && !(group.merges && group.merges.length) && !(group.freezes && group.freezes.length) && !(group.objects && group.objects.length) && !group.struct && !(group.hides && group.hides.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
+    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length) && !(group.merges && group.merges.length) && !(group.freezes && group.freezes.length) && !(group.objects && group.objects.length) && !group.struct && !(group.hides && group.hides.length) && !(group.filters && group.filters.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
     canUndo() { return this.undoStack.length > 0; }
     canRedo() { return this.redoStack.length > 0; }
     undo() { const g = this.undoStack.pop(); if (g) this.redoStack.push(g); return g || null; }
@@ -274,6 +313,7 @@
       wb.styles = [{}]; wb._styleIds = new Map([["{}", 0]]);
       (styles.length ? styles : [{}]).forEach((st, i) => { if (i === 0) return; wb.styles.push(cleanStyle(st)); wb._styleIds.set(JSON.stringify(cleanStyle(st)), i); });
       if (Engine) { wb.engine = new Engine(wb, options); wb.engine.rebuild(); }
+      wb.sheets.forEach((sh, i) => { if (sh.filter) wb.applyFilter(i); });
       return wb;
     }
     // the id of a style in this workbook's table (added when new)
@@ -426,9 +466,60 @@
       for (const og of group.objects || []) { this.sheets[og.sheet].objects = (undo ? og.before : og.after).map(o => ({ ...o })); this.objRev++; }
       for (const fz of group.freezes || []) this.sheets[fz.sheet].freeze = { ...(undo ? fz.before : fz.after) };
       for (const h of group.hides || []) this.sheets[h.sheet][h.axis].setHidden(h.index, undo ? h.before : h.after);
+      for (const fg of group.filters || []) { const sh = this.sheets[fg.sheet], d = undo ? fg.before : fg.after; sh.filter = d ? JSON.parse(JSON.stringify(d)) : null; this.applyFilter(fg.sheet); }
       if (group.struct) { const snap = undo ? group.struct.before : group.struct.after; this._restoreStruct(snap); this._structDone(); return group; }
       this._recalc(group);
       return group;
+    }
+    // ---- sorting: rows of a block are rearranged by one or more columns. keys: [{ c, desc }]. Formulas move with their row.
+    // Returns { ok, error } where error is "merged" | "nothing" | "keys".
+    sortRange(sheetIndex, range, keys, hasHeader) {
+      const sheet = this.sheets[sheetIndex], R = (typeof globalThis !== "undefined" && globalThis.HyadeCalcEngine) || null;
+      if (!keys || !keys.length) return { ok: false, error: "keys" };
+      if (sheet.merges.some(m => m.r2 >= range.r1 && m.r1 <= range.r2 && m.c2 >= range.c1 && m.c1 <= range.c2)) return { ok: false, error: "merged" };
+      const first = range.r1 + (hasHeader ? 1 : 0), last = range.r2;
+      if (last <= first) return { ok: false, error: "nothing" };
+      const rowsIdx = []; for (let r = first; r <= last; r++) rowsIdx.push(r);
+      const val = (r, c) => { const x = sheet.get(r, c); return x ? x.v : null; };
+      const order = rowsIdx.slice().sort((a, b) => { for (const k of keys) { const d = compareValues(val(a, k.c), val(b, k.c), k.desc); if (d) return d; } return a - b; });
+      const edits = [];
+      order.forEach((src, i) => {
+        const dst = first + i; if (src === dst) return;
+        for (let c = range.c1; c <= range.c2; c++) {
+          const cell = sheet.get(src, c); let next = cell && { ...cell };
+          if (next && next.f != null && R && R.shiftFormula) { next.f = R.shiftFormula(String(next.f), dst - src, 0); delete next.fn; }
+          edits.push({ r: dst, c, cell: next });
+        }
+      });
+      if (!edits.length) return { ok: true, changed: 0 };
+      this.edit(sheetIndex, edits);
+      return { ok: true, changed: edits.length };
+    }
+    // ---- AutoFilter
+    // def: { r1, c1, r2, c2, cols: { [c]: { show: [keys] } } } or null. Rows that don't match are hidden (separately from hand-hidden rows).
+    setFilter(sheetIndex, def) {
+      const sheet = this.sheets[sheetIndex], before = sheet.filter ? JSON.parse(JSON.stringify(sheet.filter)) : null, after = cleanFilter(def);
+      if (JSON.stringify(before) === JSON.stringify(after)) { this.applyFilter(sheetIndex); return false; }
+      sheet.filter = after; this.applyFilter(sheetIndex);
+      this.history.push({ cells: [], sizes: [], filters: [{ sheet: sheetIndex, before, after: after ? JSON.parse(JSON.stringify(after)) : null }] });
+      return true;
+    }
+    // work out which rows the filter hides now (also after values changed)
+    applyFilter(sheetIndex) {
+      const sheet = this.sheets[sheetIndex], f = sheet.filter, fil = sheet.rows.fil;
+      fil.clear(); sheet.rows._dirty = true;
+      if (!f) return 0;
+      const active = Object.entries(f.cols).map(([c, v]) => [Number(c), new Set(v.show)]);
+      if (!active.length) return 0;
+      for (let r = f.r1 + 1; r <= f.r2; r++) for (const [c, show] of active) { const x = sheet.get(r, c); if (!show.has(filterKey(x ? x.v : null))) { fil.add(r); break; } }
+      sheet.rows._dirty = true; return fil.size;
+    }
+    // the values of a column under a filter, with how many rows have each: [{ key, count }] in sort order
+    filterValues(sheetIndex, c) {
+      const sheet = this.sheets[sheetIndex], f = sheet.filter; if (!f) return [];
+      const counts = new Map(), raw = new Map();
+      for (let r = f.r1 + 1; r <= f.r2; r++) { const x = sheet.get(r, c), v = x ? x.v : null, k = filterKey(v); counts.set(k, (counts.get(k) || 0) + 1); if (!raw.has(k)) raw.set(k, v); }
+      return [...counts.keys()].sort((a, b) => compareValues(raw.get(a), raw.get(b), false)).map(key => ({ key, count: counts.get(key) }));
     }
     // ---- inserting, deleting and hiding rows and columns
     // axis: "rows" | "cols"; kind: "insert" | "delete"; index: first row/column; count: how many. Returns false when it can't be done.
@@ -460,7 +551,7 @@
       const sh = this.sheets[si];
       return {
         sheet: si, cells: new Map(sh.cells), rows: sh.rows.snapshot(), cols: sh.cols.snapshot(), colStyles: new Map(sh.colStyles), rowStyles: new Map(sh.rowStyles),
-        merges: sh.merges.map(m => ({ ...m })), freeze: { ...sh.freeze }, page: sh.page ? JSON.parse(JSON.stringify(sh.page)) : null,
+        merges: sh.merges.map(m => ({ ...m })), freeze: { ...sh.freeze }, page: sh.page ? JSON.parse(JSON.stringify(sh.page)) : null, filter: sh.filter ? JSON.parse(JSON.stringify(sh.filter)) : null,
         objects: this.sheets.map(x => x.objects.map(o => cloneObject(o))), ext: []
       };
     }
@@ -468,11 +559,11 @@
       const others = snap.ext;
       const sh = this.sheets[snap.sheet];
       sh.cells = new Map(snap.cells); sh.rows.restore(snap.rows); sh.cols.restore(snap.cols); sh.colStyles = new Map(snap.colStyles); sh.rowStyles = new Map(snap.rowStyles);
-      sh.merges = snap.merges.map(m => ({ ...m })); sh.freeze = { ...snap.freeze }; sh.page = snap.page ? JSON.parse(JSON.stringify(snap.page)) : null;
+      sh.merges = snap.merges.map(m => ({ ...m })); sh.freeze = { ...snap.freeze }; sh.page = snap.page ? JSON.parse(JSON.stringify(snap.page)) : null; sh.filter = snap.filter ? JSON.parse(JSON.stringify(snap.filter)) : null;
       snap.objects.forEach((list, i) => { this.sheets[i].objects = list.map(o => cloneObject(o)); }); this.objRev++;
       for (const [j, key, cell] of others) this.sheets[j].cells.set(key, cell);
     }
-    _structDone() { this.objRev++; if (this.engine) this.engine.rebuild(); }
+    _structDone() { this.objRev++; if (this.engine) this.engine.rebuild(); this.sheets.forEach((sh, i) => { if (sh.filter || sh.rows.fil.size) this.applyFilter(i); }); }
     _boundStructHistory() {
       // snapshots of big sheets are heavy: keep only the latest few
       let kept = 0;
@@ -528,6 +619,12 @@
       // frozen panes
       const fkey = rows ? "rows" : "cols";
       if (sh.freeze[fkey]) { const f = sh.freeze[fkey]; sh.freeze[fkey] = del ? Math.max(0, f - Math.max(0, Math.min(f, end + 1) - index)) : (index < f ? f + count : f); }
+      // the AutoFilter's block
+      if (sh.filter && R && R.restructureRange) {
+        const f = sh.filter, nr = R.restructureRange({ r1: f.r1, c1: f.c1, r2: f.r2, c2: f.c2 }, axisName, kind, index, count);
+        if (!nr || nr.r2 <= nr.r1) sh.filter = null;
+        else { const cols = {}; for (const [k, v] of Object.entries(f.cols)) { const c = rows ? Number(k) : mapIdx(Number(k)); if (c >= nr.c1 && c <= nr.c2) cols[c] = v; } sh.filter = { r1: nr.r1, c1: nr.c1, r2: nr.r2, c2: nr.c2, cols }; }
+      }
       // print setup
       if (sh.page) {
         if (sh.page.area && R && R.restructureRange) { const a = R.restructureRange(sh.page.area, axisName, kind, index, count); if (a) sh.page.area = a; else delete sh.page.area; }
@@ -554,5 +651,5 @@
     redo() { const g = this.history.redo(); return g ? this._apply(g, false) : null; }
   }
 
-  return { cleanPage, MAX_ROWS, MAX_COLS, sameCell, cleanStyle, mergeStyle, cleanObject, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
+  return { cleanFilter, filterKey, compareValues, regionAround, cleanPage, MAX_ROWS, MAX_COLS, sameCell, cleanStyle, mergeStyle, cleanObject, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
 });
