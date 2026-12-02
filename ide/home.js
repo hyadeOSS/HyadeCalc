@@ -20,6 +20,7 @@
     main.append(el("div.home-head", {},
       el("h1", {}, t("hc.home.welcome", "Welcome to HyadeCalc")),
       el("div.home-search", {}, icon("search"), search),
+      el("button.icon-btn", { onclick: () => HC.IO.settings(), "aria-label": t("hc.menu.settings", "Settings…"), title: t("hc.menu.settings", "Settings…") }, icon("settings")),
       el("button.btn", { onclick: openDialog }, icon("folder_open"), t("hc.home.open", "Open")),
       el("button.btn.primary", { onclick: () => newWorkbook() }, icon("add"), t("hc.home.new", "New workbook"))));
     const list = el("div.home-list");
@@ -34,7 +35,9 @@
         return;
       }
       const names = new Set(docs.map(d => d.name));
-      const recent = HC.recent.list().filter(r => names.has(r.name)).map(r => docs.find(d => d.name === r.name));
+      const nativeDocs = docs.filter(d => d.type === "native"), nativeNames = new Set(nativeDocs.map(d => d.name));
+      void names;
+      const recent = HC.recent.list().filter(r => nativeNames.has(r.name)).map(r => nativeDocs.find(d => d.name === r.name));
       const others = docs.filter(d => !recent.includes(d));
       let delay = 0;
       const section = (title, items) => {
@@ -78,17 +81,19 @@
     });
     return grid;
   }
+  const badgeOf = doc => doc.type === "xlsx" ? "grid_on" : doc.type === "csv" ? "csv" : "table_chart";
+  const openDoc = doc => doc.type === "native" ? HC.openWorkbook(doc.name) : HC.openEntry({ dir: doc.dir, file: doc.file, type: doc.type });
   function card(doc, delay, isRecent) {
-    const open = () => HC.openWorkbook(doc.name);
+    const open = () => openDoc(doc);
     return el("div.doc-card", { style: { animationDelay: Math.min(delay, 12) * 30 + "ms" }, tabindex: "0", role: "button", "aria-label": doc.name, onclick: open, onkeydown: event => { if (event.key === "Enter") open(); } },
       el("div.thumb", { style: { "--tile": HC.tileStyle(doc.name).replace("background: ", "") } }, thumb(doc)),
-      el("div.card-meta", { style: { "--tile": HC.tileStyle(doc.name).replace("background: ", "") } }, el("span.thumb-badge", {}, icon("table_chart", "fill")), el("div.card-text", {}, el("b", {}, doc.name), el("span", {}, HC.relTime(doc.modified)))),
+      el("div.card-meta", { style: { "--tile": HC.tileStyle(doc.name).replace("background: ", "") } }, el("span.thumb-badge", {}, icon(badgeOf(doc), "fill")), el("div.card-text", {}, el("b", {}, doc.name, doc.type !== "native" ? el("em.type-tag", {}, doc.type === "xlsx" ? ".xlsx" : ".csv") : null), el("span", {}, HC.relTime(doc.modified)))),
       el("button.icon-btn.row-more", { "aria-label": t("hc.home.more", "More"), onclick: event => { event.stopPropagation(); menuFor(event.currentTarget, doc, open, isRecent); } }, icon("more_horiz")));
   }
   function menuFor(anchor, doc, open, isRecent) {
     HC.menu(anchor, [
       { icon: "open_in_new", label: t("hc.home.open-one", "Open"), action: open },
-      { icon: "edit", label: t("hc.home.rename", "Rename"), action: () => renameWorkbook(doc) },
+      doc.type === "native" ? { icon: "edit", label: t("hc.home.rename", "Rename"), action: () => renameWorkbook(doc) } : null,
       isRecent ? { icon: "history_toggle_off", label: t("hc.home.forget", "Remove from recent"), action: () => { HC.recent.remove(doc.name); render(); } } : null,
       "-",
       { icon: "delete", label: t("hc.home.delete", "Move to trash"), danger: true, action: () => trashWorkbook(doc) }
@@ -97,9 +102,9 @@
 
   // The compact row, used by the Open dialog.
   function row(doc, delay, isRecent) {
-    const open = () => HC.openWorkbook(doc.name);
+    const open = () => openDoc(doc);
     return el("div.doc-row", { style: { animationDelay: Math.min(delay, 12) * 30 + "ms" }, tabindex: "0", role: "button", onclick: open, onkeydown: event => { if (event.key === "Enter") open(); } },
-      el("div.doc-tile", { style: { cssText: HC.tileStyle(doc.name) } }, icon("table_chart", "fill")),
+      el("div.doc-tile", { style: { cssText: HC.tileStyle(doc.name) } }, icon(badgeOf(doc), "fill")),
       el("div.doc-meta", {}, el("b", {}, doc.name), el("span", {}, "~/HyadeCalc/" + doc.file)),
       el("span.doc-when", {}, HC.relTime(doc.modified)),
       el("button.icon-btn.row-more", { "aria-label": t("hc.home.more", "More"), onclick: event => { event.stopPropagation(); menuFor(event.currentTarget, doc, open, isRecent); } }, icon("more_horiz")));
@@ -151,8 +156,9 @@
         if (!docs.length) list.append(el("div.tool-empty", {}, t("hc.home.empty-title", "No workbooks yet")));
         docs.forEach((doc, i) => list.append(row(doc, i, false)));
         list.addEventListener("click", event => { if (event.target.closest(".doc-row") && !event.target.closest(".row-more")) close(true); });
-        return el("div.dialog-body", {}, el("p.dialog-text", {}, t("hc.open.text", "Workbooks are the files in ~/HyadeCalc. To open something else, copy it there with the Files app.")), list);
-      }
+        return el("div.dialog-body", {}, el("p.dialog-text", {}, t("hc.open.text", "Workbooks and .xlsx / .csv files in ~/HyadeCalc. You can also open one from another folder or from this computer, or drop a file here.")), list);
+      },
+      buttons: [{ label: t("hc.open.folder", "Other folder…"), onClick: close => { close(true); HC.IO.openFromFolder(); } }, { label: t("hc.open.computer", "From this computer…"), onClick: close => { close(true); HC.IO.fromComputer(); } }, { label: t("hc.common.close", "Close"), value: true }]
     });
   }
 
@@ -182,7 +188,7 @@
 
   async function trashWorkbook(doc) {
     if (!await HC.confirm(t("hc.delete.title", "Move to trash?"), t("hc.delete.text", "“{name}” will go to the trash.", { name: doc.name }), t("hc.home.delete", "Move to trash"), true)) return;
-    try { await HC.Files.trash(doc.name); HC.recent.remove(doc.name); await load(); }
+    try { if (doc.type === "native") await HC.Files.trash(doc.name); else await HC.Files.trashFile(doc.dir, doc.file); HC.recent.remove(doc.name); await load(); }
     catch (error) { HC.fail(error); }
   }
 

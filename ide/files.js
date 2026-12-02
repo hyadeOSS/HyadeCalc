@@ -23,16 +23,44 @@
   // A new, empty workbook (see the file format in the README).
   const blank = () => ({ format: "hyadecalc", version: 1, sheets: [{ name: "Sheet1", cells: {} }] });
 
+  // What a file is, from its name: "native" (.hyadecalc.json), "xlsx", "csv" or null (not ours)
+  const typeOf = file => { const n = file.toLowerCase(); return n.endsWith(EXT) ? "native" : /\.(xlsx|xlsm)$/.test(n) ? "xlsx" : /\.(csv|tsv)$/.test(n) ? "csv" : null; };
+  const baseOf = file => typeOf(file) === "native" ? file.slice(0, -EXT.length) : file.replace(/\.[^.]+$/, "");
+  const entryOf = (dir, entry) => { const type = typeOf(entry.name); return type && { name: baseOf(entry.name), file: entry.name, dir, type, modified: entry.mtime || 0, bytes: entry.bytes || 0 }; };
+  const byNewest = (a, b) => b.modified - a.modified || a.name.localeCompare(b.name);
+
   HC.Files = {
-    HOME, EXT, validName, blank,
-    // [{ name, file, modified }], newest first
+    HOME, EXT, validName, blank, typeOf, baseOf,
+    // [{ name, file, dir, type, modified }], newest first: our workbooks and the .xlsx/.csv files next to them
     async documents() {
       await ensureHome();
-      return (await list(HOME))
-        .filter(entry => entry.type === "file" && entry.name.toLowerCase().endsWith(EXT))
-        .map(entry => ({ name: nameOf(entry.name), file: entry.name, modified: entry.mtime || 0 }))
-        .sort((a, b) => b.modified - a.modified || a.name.localeCompare(b.name));
+      return (await list(HOME)).filter(entry => entry.type === "file").map(entry => entryOf(HOME, entry)).filter(Boolean).sort(byNewest);
     },
+    // A folder for the file browser: { folders: [name], files: [entry] }
+    async folder(dir) {
+      const items = await list(dir);
+      return { folders: items.filter(e => e.type === "folder" || e.type === "directory").map(e => e.name).filter(n => !n.startsWith(".")).sort((a, b) => a.localeCompare(b)),
+        files: items.filter(e => e.type === "file").map(e => entryOf(dir, e)).filter(Boolean).sort(byNewest) };
+    },
+    async readBytes(dir, file) {
+      const response = await fetch(`/api/system/files/raw?path=${q(dir)}&name=${q(file)}`, { cache: "no-store" });
+      if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+      return new Uint8Array(await response.arrayBuffer());
+    },
+    // conflict: "replace" | "fail". Resolves with the name the file was stored under.
+    async writeBytes(dir, file, bytes, conflict) {
+      const response = await fetch(`/api/system/files/upload-raw?path=${q(dir)}&name=${q(file)}&conflict=${conflict || "replace"}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bytes });
+      let data = {}; try { data = await response.json(); } catch (error) {}
+      if (!response.ok || data.success === false) throw Object.assign(new Error(data.error || `HTTP ${response.status}`), { status: response.status });
+      return data.name || file;
+    },
+    async exists(dir, file) { try { return (await list(dir)).some(e => e.name === file); } catch (error) { return false; } },
+    // "Budget" -> "Budget (2)" when the name is taken among the native workbooks
+    async freeName(base) {
+      await ensureHome(); const taken = new Set((await list(HOME)).map(e => e.name.toLowerCase()));
+      let name = base, n = 2; while (taken.has((name + EXT).toLowerCase())) name = `${base} (${n++})`; return name;
+    },
+    trashFile: (dir, file) => HC.api("/api/system/files/trash", { path: dir, name: file }),
     async create(name, content) {
       await ensureHome();
       await HC.api("/api/system/files/content", { path: HOME, name: fileOf(name), content: JSON.stringify(content || blank()), createOnly: true });
@@ -43,6 +71,7 @@
     },
     // The first cells of the first sheet, for the welcome screen's thumbnails. Cached by mtime.
     async preview(doc) {
+      if (doc.type && doc.type !== "native") return {};
       const hit = previews.get(doc.name);
       if (hit && hit.modified === doc.modified) return hit.cells;
       let cells = {};

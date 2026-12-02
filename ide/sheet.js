@@ -10,14 +10,17 @@
 
   // ------------------------------------------------------------------ autosave
   const setState = (kind, text) => { saveState.className = "save-state " + kind; saveState.textContent = text; };
-  const markDirty = () => { dirty = true; setState("pending", t("hc.sheet.unsaved", "Unsaved changes")); clearTimeout(timer); timer = setTimeout(save, 700); };
+  // our own files save 0.7 s after the last change; an .xlsx/.csv edited directly waits 3 s (it is a bigger write)
+  const delay = () => HC.workbook && HC.workbook.source ? 3000 : 700;
+  const markDirty = () => { dirty = true; setState("pending", t("hc.sheet.unsaved", "Unsaved changes")); clearTimeout(timer); timer = setTimeout(save, delay()); };
   async function save() {
     clearTimeout(timer);
     if (!wb || !dirty) return;
     dirty = false;
     setState("pending", t("hc.sheet.saving", "Saving…"));
-    const name = HC.workbook.name, data = wb.toJSON();
-    saving = HC.Files.write(name, data).then(() => { if (!dirty) setState("ok", t("hc.sheet.saved", "Saved")); }, error => { dirty = true; setState("error", t("hc.sheet.save-failed", "Couldn't save")); HC.fail(error, t("hc.sheet.save-failed", "Couldn't save")); });
+    const source = HC.workbook.source, name = HC.workbook.name;
+    const job = source ? HC.IO.saveSource(wb, source) : HC.Files.write(name, wb.toJSON());
+    saving = job.then(() => { if (!dirty) setState("ok", source ? t("hc.sheet.saved-as", "Saved as {type}", { type: "." + source.file.split(".").pop().toLowerCase() }) : t("hc.sheet.saved", "Saved")); }, error => { dirty = true; setState("error", t("hc.sheet.save-failed", "Couldn't save")); HC.fail(error, t("hc.sheet.save-failed", "Couldn't save")); });
     await saving;
   }
   const flush = async () => { clearTimeout(timer); if (dirty) await save(); else if (saving) await saving; };
@@ -76,7 +79,7 @@
   $("btn-redo").addEventListener("click", () => { G.redo(); G.focus(); });
   window.addEventListener("keydown", event => {
     if (HC.screen !== "sheet") return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); if (G.editing) G.commitEdit(); flush(); }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); if (G.editing) G.commitEdit(); if (event.shiftKey) HC.IO.saveAs(); else flush(); }
   });
 
   // ------------------------------------------------------------------ sheet tabs
@@ -94,7 +97,7 @@
     wb.sheets.push(new M.Sheet(wb.uniqueSheetName(t("hc.sheet.default-name", "Sheet"))));
     wb.sheetsChanged(); markDirty(); G.attach(wb, wb.sheets.length - 1); renderTabs(); G.onSelection(G.range(), G.active());
   }
-  $("btn-add-sheet").addEventListener("click", addSheet);
+  $("btn-add-sheet").addEventListener("click", () => { addSheet(); G.focus(); });
   function tabMenu(at, i) {
     HC.menu(at, [
       { icon: "edit", label: t("hc.sheet.rename", "Rename"), action: () => renameSheet(i) },
@@ -139,5 +142,6 @@
     G.attach(wb, 0);
     renderTabs(); refreshHistory(); G.onSelection(G.range(), G.active());
   });
-  HC.Sheet = { flush, save, markDirty, get workbook() { return wb; } };
+  $("btn-file").addEventListener("click", event => HC.IO.fileMenu(event.currentTarget));
+  HC.Sheet = { flush, save: () => save(), markDirty, get workbook() { return wb; } };
 })();

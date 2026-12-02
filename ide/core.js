@@ -176,7 +176,7 @@
       done = true;
       scrim.style.transition = "opacity .15s"; scrim.style.opacity = "0";
       setTimeout(() => scrim.remove(), 150);
-      try { previous && previous.focus && previous.focus(); } catch (error) {}
+      setTimeout(() => { try { previous && previous.focus && previous.focus(); } catch (error) {} });
       resolve(value === undefined ? null : value);
     };
     if (title) box.append(el("div.dialog-head", {}, el("h2", {}, title), el("button.icon-btn", { "aria-label": HC.t("hc.common.close", "Close"), onclick: () => close(null) }, icon("close"))));

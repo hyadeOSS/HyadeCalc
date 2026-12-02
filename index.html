@@ -101,6 +101,7 @@
     <header class="sheet-bar">
       <button class="btn" id="sheet-back"><span class="ms">arrow_back</span><span data-i18n="hc.sheet.back">All workbooks</span></button>
       <b id="sheet-name"></b>
+      <button class="btn" id="btn-file"><span class="ms">more_horiz</span><span data-i18n="hc.sheet.file">File</span></button>
       <span class="spacer"></span>
       <button class="icon-btn" id="btn-undo" data-i18n-title="hc.sheet.undo" title="Undo (Ctrl+Z)" disabled><span class="ms">undo</span></button>
       <button class="icon-btn" id="btn-redo" data-i18n-title="hc.sheet.redo" title="Redo (Ctrl+Y)" disabled><span class="ms">redo</span></button>
@@ -151,6 +152,12 @@
   <script src="engine/graph.js"></script>
   <script src="ide/model.js"></script>
   <script src="ide/files.js"></script>
+  <script src="/desktop/assets/vendor/jszip.min.js"></script>
+  <script src="ide/csv.js"></script>
+  <script src="ide/xml.js"></script>
+  <script src="ide/xlsx-read.js"></script>
+  <script src="ide/xlsx-write.js"></script>
+  <script src="ide/io.js"></script>
   <script src="ide/home.js"></script>
   <script src="ide/grid.js"></script>
   <script src="ide/formula-ui.js"></script>

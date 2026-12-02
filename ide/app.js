@@ -25,16 +25,20 @@
     return HC.caps;
   }
 
+  // A document in memory. source = { dir, file, type } when it is an .xlsx/.csv edited directly, else null (our own file).
+  HC.openDocument = (name, workbook, source) => {
+    HC.workbook = { name, data: workbook, source: source || null, model: window.HyadeCalcModel.Workbook.fromJSON(workbook, window.HyadeCalcEngine && window.HyadeCalcEngine.Engine) };
+    if (!source) HC.recent.touch(name);
+    document.title = `${source ? source.file : name} · HyadeCalc`;
+    document.getElementById("sheet-name").textContent = source ? source.file : name;
+    showScreen("sheet");
+    HC.emit("workbook", HC.workbook);
+  };
   HC.openWorkbook = async name => {
     let workbook;
     try { workbook = await HC.Files.read(name); }
     catch (error) { HC.recent.remove(name); HC.fail(error, t("hc.open.failed", "Couldn't open {name}", { name })); return; }
-    HC.workbook = { name, data: workbook, model: window.HyadeCalcModel.Workbook.fromJSON(workbook, window.HyadeCalcEngine && window.HyadeCalcEngine.Engine) };
-    HC.recent.touch(name);
-    document.title = `${name} · HyadeCalc`;
-    document.getElementById("sheet-name").textContent = name;
-    showScreen("sheet");
-    HC.emit("workbook", HC.workbook);
+    HC.openDocument(name, workbook, null);
   };
   HC.closeWorkbook = async () => {
     if (HC.Sheet) await HC.Sheet.flush();
