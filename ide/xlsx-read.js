@@ -305,7 +305,7 @@
     // theme colours
     let theme = null;
     const themeText = await text("xl/theme/theme1.xml");
-    if (themeText) { try { const th = X.find(X.parse(themeText), "clrScheme"); if (th) { const get = n => { const e = X.child(th, n), c = e && e.children[0]; return c ? (c.attrs.val || c.attrs.lastClr) : null; }; const arr = [get("lt1"), get("dk1"), get("lt2"), get("dk2"), get("accent1"), get("accent2"), get("accent3"), get("accent4"), get("accent5"), get("accent6"), get("hlink"), get("folHlink")]; theme = arr.map((c, i) => (c || THEME[i]).toUpperCase()); } } catch (e) { theme = null; } }
+    if (themeText) { try { const th = X.find(X.parse(themeText), "clrScheme"); if (th) { const get = n => { const e = X.child(th, n), c = e && e.children[0]; return c ? (c.attrs.lastClr || c.attrs.val) : null; }; const arr = [get("lt1"), get("dk1"), get("lt2"), get("dk2"), get("accent1"), get("accent2"), get("accent3"), get("accent4"), get("accent5"), get("accent6"), get("hlink"), get("folHlink")]; theme = arr.map((c, i) => /^[0-9a-f]{6}$/i.test(c || "") ? c.toUpperCase() : THEME[i]); } } catch (e) { theme = null; } }
     const wb = new M.Workbook([new M.Sheet("tmp")]);                // a model to hold the style table and the sheets
     const sharedText = await text("xl/sharedStrings.xml"), shared = sharedText ? readSharedStrings(sharedText) : [];
     let styles;

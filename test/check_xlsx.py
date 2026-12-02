@@ -1,0 +1,44 @@
+"""Independent checks of files written by HyadeCalc: python3 test/check_xlsx.py DIR  (DIR has rt-*.xlsx made by test/xlsx-write.test.js)"""
+import sys, os, subprocess, tempfile, csv, glob
+import openpyxl
+d = sys.argv[1]; bad = 0
+def ok(c, m):
+    global bad
+    print(("PASS  " if c else "FAIL  ") + m); bad += (not c)
+for f in sorted(glob.glob(os.path.join(d, "rt-*.xlsx")) + [os.path.join(d, "hostile.xlsx")]):
+    n = os.path.basename(f)
+    try:
+        wb = openpyxl.load_workbook(f); wv = openpyxl.load_workbook(f, data_only=True)
+        ok(True, f"openpyxl opens {n}: sheets {wb.sheetnames}")
+    except Exception as e:
+        ok(False, f"openpyxl opens {n}: {e}"); continue
+    for ws in wb.worksheets:
+        ok(ws.max_row >= 1, f"{n}/{ws.title}: {ws.max_row} rows, {len(ws.merged_cells.ranges)} merges, freeze {ws.freeze_panes}, {len(ws._images)} images, {len(ws._charts)} charts")
+# values + formulas of the basic workbook, as seen by openpyxl
+f = os.path.join(d, "rt-basic.xlsx")
+if os.path.exists(f):
+    ws = openpyxl.load_workbook(f)["Data"]; wv = openpyxl.load_workbook(f, data_only=True)["Data"]
+    ok(ws["D2"].value == "=B2*C2" and wv["D2"].value == 18, "formula D2 and its cached value")
+    ok(ws["A5"].value == "Café ☕ & <co>", "unicode text")
+f = os.path.join(d, "rt-objects.xlsx")
+if os.path.exists(f):
+    ws = openpyxl.load_workbook(f).worksheets[0]
+    ok(len(ws._images) == 1 and len(ws._charts) == 10, f"objects.xlsx keeps 1 picture and 10 charts ({len(ws._images)}/{len(ws._charts)})")
+# LibreOffice: open, recalc and convert to CSV and PDF
+soffice = subprocess.run("which soffice libreoffice", shell=True, capture_output=True, text=True).stdout.split()
+if soffice:
+    out = tempfile.mkdtemp()
+    for n in ["rt-basic.xlsx", "rt-styles.xlsx", "rt-objects.xlsx", "hostile.xlsx"]:
+        p = os.path.join(d, n)
+        if not os.path.exists(p): continue
+        for fmt in ("csv", "pdf"):
+            r = subprocess.run([soffice[0], "--headless", "--convert-to", fmt, "--outdir", out, p], capture_output=True, text=True, timeout=180)
+            o = os.path.join(out, n.rsplit(".", 1)[0] + "." + fmt)
+            ok(os.path.exists(o) and os.path.getsize(o) > 0, f"LibreOffice converts {n} to {fmt}")
+    c = os.path.join(out, "rt-basic.csv")
+    if os.path.exists(c):
+        rows = list(csv.reader(open(c, encoding="utf-8")))
+        ok(rows[1][3] in ("18", "18.00") or float(rows[1][3]) == 18, f"LibreOffice recalculates D2 = {rows[1][3]}")
+else:
+    print("SKIP  LibreOffice not found")
+print("failed:", bad); sys.exit(1 if bad else 0)
