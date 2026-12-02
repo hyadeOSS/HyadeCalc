@@ -20,7 +20,7 @@
   const num = v => { const s = String(v); return s === "NaN" || s.includes("Infinity") ? null : s; };
 
   // functions Excel only knows under an _xlfn. prefix
-  const XLFN = new Set(["CONCAT", "TEXTJOIN", "IFS", "SWITCH", "XLOOKUP", "XMATCH", "MAXIFS", "MINIFS", "IFNA", "STDEV.S", "STDEV.P", "VAR.S", "VAR.P", "MODE.SNGL", "RANK.EQ", "PERCENTILE.INC", "QUARTILE.INC", "DAYS", "XOR"]);
+  const XLFN = new Set(["CONCAT", "TEXTJOIN", "IFS", "SWITCH", "XLOOKUP", "XMATCH", "MAXIFS", "MINIFS", "IFNA", "STDEV.S", "STDEV.P", "VAR.S", "VAR.P", "MODE.SNGL", "RANK.EQ", "PERCENTILE.INC", "QUARTILE.INC", "DAYS", "XOR", "COVARIANCE.S", "COVARIANCE.P", "NORM.DIST", "NORM.S.DIST", "NORM.INV", "NORM.S.INV", "CONFIDENCE.NORM", "UNICODE", "UNICHAR", "NUMBERVALUE", "ARABIC", "BASE", "DECIMAL", "TEXTBEFORE", "TEXTAFTER", "TEXTSPLIT", "ISOWEEKNUM", "FORECAST.LINEAR", "PERCENTRANK.INC", "AGGREGATE", "FILTER", "SORT", "SORTBY", "UNIQUE", "SEQUENCE", "RANDARRAY", "LET", "TAKE", "DROP", "VSTACK", "HSTACK", "CHOOSECOLS", "CHOOSEROWS", "TOCOL", "TOROW", "EXPAND"]);
   function excelFormula(text) {
     if (E && E.lex) {
       try {
