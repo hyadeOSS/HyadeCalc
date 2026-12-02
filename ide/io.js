@@ -146,7 +146,7 @@
   async function saveSource(wb, source) {
     let bytes;
     if (source.type === "xlsx") {
-      const { bytes: out } = await window.HyadeCalcXlsxWrite.write(wb.toJSON(), { JSZip: window.JSZip });
+      const { bytes: out } = await window.HyadeCalcXlsxWrite.write(wb.toJSON({ spills: true }), { JSZip: window.JSZip });
       bytes = out;
     } else {
       bytes = encodeCsv(wb, wb.sheet(HC.Grid.sheetIndex || 0), { delimiter: source.delimiter || (source.file.toLowerCase().endsWith(".tsv") ? "\t" : csvDelimiter()), shown: false, bom: false });
@@ -242,7 +242,7 @@
     try {
       if (await HC.Files.exists(result.dir, file) && !await HC.confirm(t("hc.save.replace-title", "Replace the file?"), t("hc.save.replace-text", "“{file}” already exists in this folder.", { file }), t("hc.save.replace", "Replace"), true)) return;
       let bytes;
-      if (fmt.id === "xlsx") bytes = (await window.HyadeCalcXlsxWrite.write(wb.toJSON(), { JSZip: window.JSZip })).bytes;
+      if (fmt.id === "xlsx") bytes = (await window.HyadeCalcXlsxWrite.write(wb.toJSON({ spills: true }), { JSZip: window.JSZip })).bytes;
       else if (fmt.id === "csv") bytes = encodeCsv(wb, wb.sheet(HC.Grid.sheetIndex), { delimiter: csvDelimiter(), shown: result.shown, bom: true });
       else if (fmt.id === "pdf") { const busy = HC.toast("info", t("hc.print.making", "Making the PDF…"), null, 120000); try { bytes = await HC.Print.pdfBytes(); } finally { busy(); } if (!bytes) return HC.toast("warn", t("hc.print.nothing", "There's nothing to print on this sheet.")); }
       else bytes = new TextEncoder().encode(JSON.stringify(wb.toJSON()));

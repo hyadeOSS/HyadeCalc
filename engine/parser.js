@@ -60,7 +60,7 @@
       const a = point(tok);
       if (!a) throw new ParseError("Expected a reference", tok.pos);
       if (a.r >= MAX_ROWS || a.c >= MAX_COLS) return { t: "err", v: "#REF!" };
-      if (peek().type === ":") {
+      if (peek().type === ":" && !tok.spill) {
         next();
         const t2 = next(), b = point(t2);
         if (!b) throw new ParseError("Expected a reference after :", t2.pos);
@@ -71,6 +71,7 @@
           a: { r: a.r, c: a.c, absR: a.absR, absC: a.absC }, b: { r: b.r, c: b.c, absR: b.absR, absC: b.absC } };
       }
       if (a.kind !== "cell") throw new ParseError("A column or row needs a range, like A:A", tok.pos);
+      if (tok.spill) return { t: "spill", sheet, r: a.r, c: a.c };
       return { t: "ref", sheet, r: a.r, c: a.c, absR: a.absR, absC: a.absC };
     }
 

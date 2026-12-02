@@ -20,7 +20,7 @@
   const num = v => { const s = String(v); return s === "NaN" || s.includes("Infinity") ? null : s; };
 
   // functions Excel only knows under an _xlfn. prefix
-  const XLFN = new Set(["CONCAT", "TEXTJOIN", "IFS", "SWITCH", "XLOOKUP", "XMATCH", "MAXIFS", "MINIFS", "IFNA", "STDEV.S", "STDEV.P", "VAR.S", "VAR.P", "MODE.SNGL", "RANK.EQ", "PERCENTILE.INC", "QUARTILE.INC", "DAYS", "XOR", "COVARIANCE.S", "COVARIANCE.P", "NORM.DIST", "NORM.S.DIST", "NORM.INV", "NORM.S.INV", "CONFIDENCE.NORM", "UNICODE", "UNICHAR", "NUMBERVALUE", "ARABIC", "BASE", "DECIMAL", "TEXTBEFORE", "TEXTAFTER", "TEXTSPLIT", "ISOWEEKNUM", "FORECAST.LINEAR", "PERCENTRANK.INC", "AGGREGATE", "FILTER", "SORT", "SORTBY", "UNIQUE", "SEQUENCE", "RANDARRAY", "LET", "TAKE", "DROP", "VSTACK", "HSTACK", "CHOOSECOLS", "CHOOSEROWS", "TOCOL", "TOROW", "EXPAND"]);
+  const XLFN = new Set(["CONCAT", "TEXTJOIN", "IFS", "SWITCH", "XLOOKUP", "XMATCH", "MAXIFS", "MINIFS", "IFNA", "STDEV.S", "STDEV.P", "VAR.S", "VAR.P", "MODE.SNGL", "RANK.EQ", "PERCENTILE.INC", "QUARTILE.INC", "DAYS", "XOR", "COVARIANCE.S", "COVARIANCE.P", "NORM.DIST", "NORM.S.DIST", "NORM.INV", "NORM.S.INV", "CONFIDENCE.NORM", "UNICODE", "UNICHAR", "NUMBERVALUE", "ARABIC", "BASE", "DECIMAL", "TEXTBEFORE", "TEXTAFTER", "TEXTSPLIT", "ISOWEEKNUM", "FORECAST.LINEAR", "PERCENTRANK.INC", "AGGREGATE", "MAP", "REDUCE", "SCAN", "BYROW", "BYCOL", "MAKEARRAY", "LAMBDA", "FILTER", "SORT", "SORTBY", "UNIQUE", "SEQUENCE", "RANDARRAY", "LET", "TAKE", "DROP", "VSTACK", "HSTACK", "CHOOSECOLS", "CHOOSEROWS", "TOCOL", "TOROW", "EXPAND"]);
   function excelFormula(text) {
     if (E && E.lex) {
       try {
@@ -199,7 +199,8 @@
         const [, c, cell] = cells[ci++], s = cell.s ? ` s="${cell.s}"` : "", at = `r="${ref(r, c)}"${s}`;
         let v = cell.v;
         if (cell.f !== undefined && cell.f !== null) {
-          const f = `<f>${esc(excelFormula(opts.structured ? opts.structured(String(cell.f), idx, r, c) : String(cell.f)))}</f>`;
+          const arr = cell.spill ? ` t="array" ref="${ref(r, c)}:${ref(r + cell.spill.rows - 1, c + cell.spill.cols - 1)}"` : "";
+          const f = `<f${arr}>${esc(excelFormula(opts.structured ? opts.structured(String(cell.f), idx, r, c) : String(cell.f)))}</f>`;
           if (opts.omitValues || v === undefined || v === null) row += `<c ${at}>${f}</c>`;
           else if (v && typeof v === "object" && v.err) row += `<c ${at} t="e">${f}<v>${esc(v.err)}</v></c>`;
           else if (typeof v === "boolean") row += `<c ${at} t="b">${f}<v>${v ? 1 : 0}</v></c>`;

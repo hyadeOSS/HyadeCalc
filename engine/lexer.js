@@ -61,7 +61,7 @@
         if ((m = ROWREF.exec(rest()))) { toks.push({ type: "rowref", abs: !!m[1], row: Number(m[2]) - 1, pos: i }); i += m[0].length; continue; }
       }
       if (ch === "$" || /[A-Za-z]/.test(ch)) {
-        if ((m = CELL.exec(rest()))) { toks.push({ type: "cell", absC: !!m[1], col: E.colIndex(m[2]), absR: !!m[3], row: Number(m[4]) - 1, pos: i }); i += m[0].length; continue; }
+        if ((m = CELL.exec(rest()))) { const spill = src[i + m[0].length] === "#" && !/[A-Za-z]/.test(src[i + m[0].length + 1] || ""); toks.push({ type: "cell", absC: !!m[1], col: E.colIndex(m[2]), absR: !!m[3], row: Number(m[4]) - 1, pos: i, ...(spill ? { spill: true } : {}) }); i += m[0].length + (spill ? 1 : 0); continue; }
         if ((m = COLREF.exec(rest()))) { toks.push({ type: "colref", abs: !!m[1], col: E.colIndex(m[2]), pos: i }); i += m[0].length; continue; }
       }
       if ((ch >= "0" && ch <= "9") || (ch === (it ? "," : ".") && /[0-9]/.test(src[i + 1] || ""))) {

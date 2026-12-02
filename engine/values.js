@@ -7,7 +7,7 @@
   const MAX_ROWS = 1048576, MAX_COLS = 16384;
 
   class XlError { constructor(err) { this.err = err; } toString() { return this.err; } }
-  const CODES = ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#CIRC!", "#SPILL!"];
+  const CODES = ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#CIRC!", "#SPILL!", "#CALC!"];
   const cache = new Map();
   const err = code => { let e = cache.get(code); if (!e) { e = new XlError(code); cache.set(code, e); } return e; };
   const ERR = { NULL: err("#NULL!"), DIV0: err("#DIV/0!"), VALUE: err("#VALUE!"), REF: err("#REF!"), NAME: err("#NAME?"), NUM: err("#NUM!"), NA: err("#N/A"), CIRC: err("#CIRC!"), SPILL: err("#SPILL!") };

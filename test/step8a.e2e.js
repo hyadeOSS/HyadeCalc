@@ -1,0 +1,34 @@
+// End-to-end check of step 8a (dynamic arrays, LET, LAMBDA, new functions): node test/step8a.e2e.js [port] [it]
+const { chromium } = require("playwright");
+const port = process.argv[2] || 4173, it = process.argv[3] === "it";
+const F = it ? { seq: "SEQUENZA", sum: "SOMMA", sort: "DATI.ORDINA", pmt: "RATA" } : { seq: "SEQUENCE", sum: "SUM", sort: "SORT", pmt: "PMT" };
+const sep = it ? ";" : ",";
+let failed = 0;
+const check = (name, ok, extra) => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${extra !== undefined ? "  (" + extra + ")" : ""}`); if (!ok) failed++; };
+(async () => {
+  const browser = await chromium.launch();
+  const page = await (await browser.newContext({ viewport: { width: 1360, height: 780 } })).newPage();
+  const errors = []; page.on("pageerror", e => errors.push(e.message)); page.on("console", m => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+  await page.goto(`http://127.0.0.1:${port}/`); await page.waitForSelector(".doc-card");
+  await page.locator(".doc-card", { hasText: "Budget 2026" }).click(); await page.waitForSelector("#sheet.shown");
+  const go = async ref => { await page.fill("#name-box", ref); await page.keyboard.press("Enter"); };
+  const at = ref => page.evaluate(r => { const p = HyadeCalcModel.parseRef(r), c = HyadeCalc.workbook.model.sheet(0).get(p.r, p.c); return c ? { v: c.v && c.v.err ? c.v.err : c.v, f: c.f || null, sp: c.sp !== undefined } : null; }, ref);
+  const type = async (ref, text) => { await go(ref); await page.keyboard.type(text); await page.keyboard.press("Enter"); await page.waitForTimeout(150); };
+  await type("H1", `=${F.seq}(3${sep}2)`);
+  check("an array formula fills the cells around it", (await at("H1")).v === 1 && (await at("I3")).v === 6 && (await at("I3")).sp === true && (await at("H1")).f === "SEQUENCE(3,2)", JSON.stringify(await at("I3")));
+  await page.screenshot({ path: "/tmp/hc8a-spill.png" });
+  await type("K1", `=${F.sum}(H1#)`); check("H1# refers to the whole result", (await at("K1")).v === 21, JSON.stringify(await at("K1")));
+  await type("H3", "x"); check("typing over a result blocks it (#SPILL!)", (await at("H1")).v === "#SPILL!");
+  await page.keyboard.press("Control+z"); await page.waitForTimeout(250);
+  check("undo lets it through again", (await at("H1")).v === 1 && (await at("H3")).v === 5, JSON.stringify(await at("H3")));
+  await type("H6", `=${F.sort}(B2:B5${sep}1${sep}-1)`); check("SORT with the Budget data", (await at("H6")).v === 900 && (await at("H9")).v === 80, JSON.stringify([await at("H6"), await at("H9")]));
+  await type("K3", `=LET(x${sep}5${sep}x*2)`); check("LET works in the interface", (await at("K3")).v === 10);
+  await type("K4", `=${F.pmt}(${it ? "0,08" : "0.08"}/12${sep}10${sep}10000)`); check("a financial function", Math.abs((await at("K4")).v + 1037.0320893591) < 1e-6, JSON.stringify(await at("K4")));
+  await page.waitForTimeout(1200);
+  const saved = await page.evaluate(async () => Object.keys(JSON.parse((await (await fetch("/api/system/files/content?path=%2Fhome%2FHyadeCalc&name=" + encodeURIComponent("Budget 2026.hyadecalc.json"))).json()).content).sheets[0].cells));
+  check("only the formula is saved, not the cells it fills", saved.includes("H1") && !saved.includes("I3"), saved.join(","));
+  check("no console errors", errors.length === 0, errors.join(" | "));
+  await browser.close();
+  console.log(failed ? `\n${failed} FAILED` : "\nall passed");
+  process.exit(failed ? 1 : 0);
+})();

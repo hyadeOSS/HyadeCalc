@@ -258,9 +258,9 @@
       for (const k of this.cells.keys()) { const { r, c } = unkey(k); if (r < r1) r1 = r; if (r > r2) r2 = r; if (c < c1) c1 = c; if (c > c2) c2 = c; }
       return { r1, c1, r2, c2 };
     }
-    toJSON() {
-      const cells = {};
-      for (const k of [...this.cells.keys()].sort((a, b) => a - b)) { const { r, c } = unkey(k); cells[formatRef(r, c)] = this.cells.get(k); }
+    toJSON(options) {
+      const cells = {}, spills = options && options.spills;
+      for (const k of [...this.cells.keys()].sort((a, b) => a - b)) { const x = this.cells.get(k); if (x.sp !== undefined && !spills) continue; const { r, c } = unkey(k); cells[formatRef(r, c)] = x; }
       const o = { name: this.name, cells };
       const rows = this.rows.toJSON(), cols = this.cols.toJSON();
       if (Object.keys(rows).length) o.rows = rows;
@@ -348,7 +348,9 @@
     style(id) { return this.styles[id || 0] || this.styles[0]; }
     // call after sheets are added, renamed or removed: formulas that name a sheet must be read again
     sheetsChanged() { if (this.engine) this.engine.rebuild(); }
-    toJSON() { const o = { format: "hyadecalc", version: 1, sheets: this.sheets.map(s => s.toJSON()) }; if (this.styles.length > 1) o.styles = this.styles; return o; }
+    toJSON(options) { const o = { format: "hyadecalc", version: 1, sheets: this.sheets.map(s => s.toJSON(options)) };
+      if (options && options.spills && this.engine) for (const sp of this.engine.spills.values()) { if (sp.blocked) continue; const key = formatRef(sp.r, sp.c), cells = o.sheets[sp.s].cells; if (cells[key]) cells[key] = { ...cells[key], spill: { rows: sp.rows, cols: sp.cols } }; }
+       if (this.styles.length > 1) o.styles = this.styles; return o; }
     sheet(i) { return this.sheets[i]; }
     uniqueSheetName(base) {
       const taken = new Set(this.sheets.map(s => s.name.toLowerCase()));

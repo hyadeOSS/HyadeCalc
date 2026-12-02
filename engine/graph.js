@@ -24,6 +24,7 @@
       this.volatile = new Set();
       this.compiled = new Map();                         // formula text -> compiled
       this.evalCount = 0; this.circular = 0;
+      this.spillReaders = new Map(); this.spills = new Map(); this.spillChanged = []; this._spillDepth = 0;           // formulas whose result fills cells around them
       this.colVer = new Map(); this.colStats = new Map(); this.maxRow = [];   // per-column running totals, for big ranges
       this.ctx = { env: this._env(), sheet: 0, row: 0, col: 0 };
     }
@@ -76,7 +77,8 @@
           if (area <= sh.cells.size) { const cells = sh.cells; for (let r = r1; r <= r2; r++) { const base = r * MAX_COLS; for (let c = c1; c <= c2; c++) { const cell = cells.get(base + c); if (cell !== undefined && cell.v !== undefined && cell.v !== null) fn(r, c, cell.v); } } }
           else for (const [k, cell] of sh.cells) { const r = Math.floor(k / MAX_COLS), c = k % MAX_COLS; if (r >= r1 && r <= r2 && c >= c1 && c <= c2 && cell.v !== undefined && cell.v !== null) fn(r, c, cell.v); }
         },
-        rowHidden: (s, r, manual) => { const ax = wb.sheets[s] && wb.sheets[s].rows; return !!ax && (ax.isFiltered(r) || (manual && ax.isHidden(r))); },
+        spillRange: (s, r, c) => { const sp = self.spills.get(idOf(s, r, c)); return sp && !sp.blocked ? { r1: r, c1: c, r2: r + sp.rows - 1, c2: c + sp.cols - 1 } : null; },
+                rowHidden: (s, r, manual) => { const ax = wb.sheets[s] && wb.sheets[s].rows; return !!ax && (ax.isFiltered(r) || (manual && ax.isHidden(r))); },
         now: () => new Date(), random: () => Math.random()
       };
     }
@@ -89,6 +91,7 @@
         if (ref.name) continue;
         const s = this._sheetOf(ref, f.s);
         if (s < 0) continue;
+        if (ref.spill) { const list = this.spillReaders.get(f.id) || []; list.push({ s, r: ref.r1, c: ref.c1, fid: f.id }); this.spillReaders.set(f.id, list); }
         if (ref.r1 === ref.r2 && ref.c1 === ref.c2) {
           const key = idOf(s, ref.r1, ref.c1);
           let set = this.exact.get(key); if (!set) this.exact.set(key, set = new Set());
@@ -110,7 +113,7 @@
         if (e.c2 - e.c1 < NARROW) for (let c = e.c1; c <= e.c2; c++) { const set = idx.cols.get(c); if (set) { set.delete(e); if (!set.size) idx.cols.delete(c); } }
         else idx.wide.delete(e);
       }
-      this.volatile.delete(f.id);
+      this.volatile.delete(f.id); this.spillReaders.delete(f.id);
     }
     // the ids of the formulas that read cell (s, r, c)
     _readers(s, r, c, out) {
@@ -121,6 +124,7 @@
         if (col) for (const e of col) if (r >= e.r1 && r <= e.r2) out.add(e.fid);
         for (const e of idx.wide) if (r >= e.r1 && r <= e.r2 && c >= e.c1 && c <= e.c2) out.add(e.fid);
       }
+      for (const list of this.spillReaders.values()) for (const e of list) { if (e.s !== s) continue; const sp = this.spills.get(idOf(e.s, e.r, e.c)); if (sp && !sp.blocked && r >= sp.r && r < sp.r + sp.rows && c >= sp.c && c < sp.c + sp.cols) out.add(e.fid); }
       return out;
     }
 
@@ -136,6 +140,8 @@
 
     // ------------------------------------------------------------------ the whole workbook (on open, or after a sheet is added, renamed, removed)
     rebuild() {
+      this.spills.clear(); this.spillChanged = []; this.spillReaders.clear();
+      for (const sh of this.wb.sheets) for (const [k, cell] of [...sh.cells]) if (cell.sp !== undefined) { if (cell.s) { delete cell.v; delete cell.sp; } else sh.cells.delete(k); }      // cells a formula had filled
       this.formulas.clear(); this.exact.clear(); this.index = []; this.volatile.clear();
       this.colVer.clear(); this.colStats.clear(); this.maxRow = [];
       this.wb.sheets.forEach((sh, s) => {
@@ -157,7 +163,7 @@
       const seeds = new Set(), points = [];
       for (const { sheet: s, r, c } of changes) {
         const id = idOf(s, r, c), old = this.formulas.get(id), cell = this.wb.sheets[s].get(r, c);
-        if (old) { this._unregister(old); this.formulas.delete(id); }
+        if (old) { this._unregister(old); this.formulas.delete(id); if (!(cell && cell.f != null)) this._clearSpill(old); }
         if (cell && cell.f != null) {
           const comp = this._compile(this._expand(cell.f, s, r, c)), f = { id, s, r, c, text: cell.f, comp };
           this.formulas.set(id, f);
@@ -167,6 +173,7 @@
         points.push({ s, r, c });
         this._touch(s, r, c, !!cell);
       }
+      for (const [rid, sp] of this.spills) for (const p of points) if (p.s === sp.s && p.r >= sp.r && p.r < sp.r + sp.rows && p.c >= sp.c && p.c < sp.c + sp.cols && !(p.r === sp.r && p.c === sp.c)) seeds.add(rid);
       this._recalc(seeds, points);
     }
 
@@ -210,12 +217,52 @@
         if (list) for (const g of list) { const n = indeg.get(g) - 1; indeg.set(g, n); if (n === 0) ready.push(g); }
       }
       this.circular = 0;
+      if (this.spillChanged.length && this._spillDepth < 4) {                         // cells filled by a spill may be read by other formulas
+        const pts = this.spillChanged.map(p => ({ s: p.s, r: p.r, c: p.c })); this.spillChanged = []; this._spillDepth++;
+        try { this._recalc(new Set(), pts); } finally { this._spillDepth--; }
+      }
       if (done < dirty.size) {                       // what could not be ordered reads itself, through others
         for (const [id, n] of indeg) if (n > 0) {
           const f = this.formulas.get(id), cell = f && this.wb.sheets[f.s].get(f.r, f.c);
           if (cell) { cell.v = ERR.CIRC; this.circular++; this._touch(f.s, f.r, f.c, true); }
         }
       }
+    }
+
+    // ------------------------------------------------------------------ results that fill several cells (dynamic arrays)
+    _blockOf(raw, ctx) {
+      if (raw instanceof E.RangeVal) { if (raw.rows === 1 && raw.cols === 1) return null; if (raw.rows * raw.cols > 1000000) return [[ERR.NUM]]; return E.matrix(raw, ctx); }
+      return raw.rows === 1 && raw.cols === 1 ? null : raw.data;
+    }
+    _spill(f, cell, m) {
+      const sheet = this.wb.sheets[f.s], rows = m.length, cols = m[0].length, rootKey = f.r * MAX_COLS + f.c, old = this.spills.get(f.id);
+      const first = m[0][0] === null || m[0][0] === undefined ? 0 : m[0][0];
+      const fits = f.r + rows <= MAX_ROWS && f.c + cols <= MAX_COLS && rows * cols <= 1000000;
+      let blocked = !fits;
+      if (fits) for (let i = 0; i < rows && !blocked; i++) for (let j = 0; j < cols; j++) { if (i === 0 && j === 0) continue; const x = sheet.cells.get((f.r + i) * MAX_COLS + f.c + j); if (x && x.sp !== rootKey && ((x.v !== undefined && x.v !== null) || x.f != null)) { blocked = true; break; } }
+      if (blocked) { this._clearSpill(f); cell.v = ERR.SPILL; if (fits) this.spills.set(f.id, { s: f.s, r: f.r, c: f.c, rows, cols, blocked: true }); return; }
+      const same = (i, j) => old && i < old.rows && j < old.cols;
+      if (old) for (let i = 0; i < old.rows; i++) for (let j = 0; j < old.cols; j++) { if (i === 0 && j === 0) continue; if (i < rows && j < cols) continue; this._dropChild(f, i, j, rootKey); }
+      cell.v = first;
+      for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+        if (i === 0 && j === 0) continue;
+        const k = (f.r + i) * MAX_COLS + f.c + j; let v = m[i][j]; if (v === undefined) v = null;
+        let x = sheet.cells.get(k), changed;
+        if (x) { changed = !(x.sp === rootKey && x.v === v); x.v = v; x.sp = rootKey; } else { sheet.cells.set(k, { v, sp: rootKey }); changed = true; }
+        this._touch(f.s, f.r + i, f.c + j, true);
+        if (changed || !same(i, j)) this.spillChanged.push({ s: f.s, r: f.r + i, c: f.c + j });
+      }
+      this.spills.set(f.id, { s: f.s, r: f.r, c: f.c, rows, cols });
+    }
+    _dropChild(f, i, j, rootKey) {
+      const sheet = this.wb.sheets[f.s], k = (f.r + i) * MAX_COLS + f.c + j, x = sheet.cells.get(k);
+      if (x && x.sp === rootKey) { if (x.s) { delete x.v; delete x.sp; } else sheet.cells.delete(k); this._touch(f.s, f.r + i, f.c + j, false); this.spillChanged.push({ s: f.s, r: f.r + i, c: f.c + j }); }
+    }
+    _clearSpill(f) {
+      const old = this.spills.get(f.id); if (!old) return;
+      const rootKey = f.r * MAX_COLS + f.c;
+      for (let i = 0; i < old.rows; i++) for (let j = 0; j < old.cols; j++) if (i || j) this._dropChild(f, i, j, rootKey);
+      this.spills.delete(f.id);
     }
 
     // Evaluate formula text as if it were in cell (s, r, c), with that cell holding `override` (for data validation)
@@ -231,7 +278,11 @@
       this.evalCount++;
       if (!f.comp.ok) { cell.v = ERR.NAME; return; }
       const ctx = this.ctx; ctx.sheet = f.s; ctx.row = f.r; ctx.col = f.c;
-      try { cell.v = f.comp.run(ctx); } catch (error) { console.error("[hyadecalc] formula", f.text, error); cell.v = ERR.VALUE; }
+      let raw;
+      try { raw = f.comp.runRaw(ctx); } catch (error) { console.error("[hyadecalc] formula", f.text, error); raw = ERR.VALUE; }
+      const m = raw instanceof E.RangeVal || raw instanceof E.Arr ? this._blockOf(raw, ctx) : null;
+      if (m) this._spill(f, cell, m);
+      else { this._clearSpill(f); try { cell.v = E.finalize(raw, ctx); } catch (error) { cell.v = ERR.VALUE; } }
       this._touch(f.s, f.r, f.c, true);
     }
   }

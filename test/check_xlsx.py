@@ -77,6 +77,13 @@ if os.path.exists(f):
     ok(tb["Sales"].ref == "A1:D5" and tb["Sales"].totalsRowCount == 1 and tb["Sales"].tableStyleInfo.name == "TableStyleMedium7", "Sales: range, totals row, style")
     ok(tb["Plain"].tableStyleInfo.showRowStripes in (False, 0), "Plain: no banded rows")
     ok([c.name for c in tb["Sales"].tableColumns] == ["Item", "Qty", "Price", "Line"], "column names match the headers")
+f = os.path.join(d, "spill.xlsx")
+if os.path.exists(f):
+    ws = openpyxl.load_workbook(f).worksheets[0]
+    a1 = ws["A1"].value
+    ok(getattr(a1, "ref", None) == "A1:B3" and "SEQUENCE" in (getattr(a1, "text", "") or ""), f"A1 is an array formula over A1:B3 ({getattr(a1, 'ref', a1)})")
+    wv = openpyxl.load_workbook(f, data_only=True).worksheets[0]
+    ok(wv["B3"].value == 6 and wv["D1"].value == 21, "the cached values of the spilled cells are there")
 # LibreOffice: open, recalc and convert to CSV and PDF
 soffice = subprocess.run("which soffice libreoffice", shell=True, capture_output=True, text=True).stdout.split()
 if soffice:

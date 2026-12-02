@@ -1,7 +1,7 @@
 // Tests of the .xlsx writer: node test/xlsx-write.test.js  (round trip with our reader; independent checks in check_xlsx.py)
 const assert = require("assert");
 const fs = require("fs"), path = require("path"), os = require("os");
-for (const f of ["values", "lexer", "parser", "evaluator", "functions/core", "functions/math", "functions/stat", "functions/logic", "functions/text", "functions/lookup", "functions/datetime", "functions/info", "numfmt", "shift", "charts", "names", "tables", "graph"]) require(`../engine/${f}.js`);
+for (const f of ["values", "lexer", "parser", "evaluator", "functions/core", "functions/math", "functions/stat", "functions/logic", "functions/text", "functions/lookup", "functions/datetime", "functions/info", "functions/extra", "functions/dynamic", "numfmt", "shift", "charts", "names", "tables", "graph"]) require(`../engine/${f}.js`);
 const E = globalThis.HyadeCalcEngine, M = require("../ide/model.js");
 const JSZip = require(process.env.JSZIP || path.join(process.env.HYADEOS_DIR || path.join(__dirname, "../../hyadeoss/stable"), "desktop/assets/vendor/jszip.min.js"));
 globalThis.JSZip = JSZip;
@@ -71,6 +71,12 @@ const roundTrip = async (doc) => { const { bytes, report } = await W.write(doc, 
     const doc = { sheets: [{ name: "S", cells, filter: { r1: 0, c1: 0, r2: 3, c2: 1, cols: { 1: { show: ["3"] } } } }] };
     const { bytes, wb } = await roundTrip(doc); fs.writeFileSync(path.join(out, "filter.xlsx"), bytes);
     eq(wb.sheet(0).filter, { r1: 0, c1: 0, r2: 3, c2: 1, cols: { 1: { show: ["3"] } } }); eq([...wb.sheet(0).rows.fil], [2]); eq(wb.sheet(0).rows.hiddenList(), []);
+  });
+  await test("a spilled formula is written as an array formula over its area and read back as a spill", async () => {
+    const wb = M.Workbook.fromJSON({ sheets: [{ name: "S", cells: { A1: { f: "SEQUENCE(3,2)" }, D1: { f: "SUM(A1#)" }, D2: { f: "LET(x,2,x*3)" } } }] }, E.Engine);
+    const { bytes, wb: back } = await roundTrip(wb.toJSON({ spills: true })); fs.writeFileSync(path.join(out, "spill.xlsx"), bytes);
+    eq([back.sheet(0).get(0, 0).f, back.sheet(0).get(2, 1).v, back.sheet(0).get(2, 1).sp !== undefined], ["SEQUENCE(3,2)", 6, true]); eq(back.sheet(0).get(0, 3).v, 21); eq(back.sheet(0).get(1, 3).v, 6);
+    eq(Object.keys(back.toJSON().sheets[0].cells).sort(), ["A1", "D1", "D2"]);
   });
   await test("empty workbook still gives a valid package", async () => {
     const { bytes } = await W.write({ sheets: [] }, { JSZip }); const z = await JSZip.loadAsync(bytes);

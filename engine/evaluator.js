@@ -107,7 +107,12 @@
         const { sheet, r1, c1, r2, c2 } = node;
         return ctx => { const si = sheet == null ? ctx.sheet : ctx.env.sheetIndex(sheet); return si < 0 ? ERR.REF : new RangeVal(si, r1, c1, r2, c2); };
       }
-      case "name": { refs.push({ name: node.name }); const name = node.name; return ctx => { const v = ctx.env.getName ? ctx.env.getName(name) : undefined; return v === undefined ? ERR.NAME : v; }; }
+      case "name": { refs.push({ name: node.name }); const name = node.name, up = name.toUpperCase(); return ctx => { if (ctx.scope && ctx.scope.has(up)) return ctx.scope.get(up); const v = ctx.env.getName ? ctx.env.getName(name) : undefined; return v === undefined ? ERR.NAME : v; }; }
+      case "spill": {
+        refs.push({ sheet: node.sheet, r1: node.r, c1: node.c, r2: node.r, c2: node.c, spill: true });                     // the anchor; the engine knows how far the area reaches
+        const { sheet, r, c } = node;
+        return ctx => { const si = sheet == null ? ctx.sheet : ctx.env.sheetIndex(sheet); if (si < 0) return ERR.REF; const a = ctx.env.spillRange ? ctx.env.spillRange(si, r, c) : null; return a ? new RangeVal(si, a.r1, a.c1, a.r2, a.c2) : ERR.REF; };
+      }
       case "un": {
         const a = compileNode(node.a, refs);
         if (node.op === "+") return ctx => a(ctx);
@@ -131,13 +136,25 @@
     throw new Error("Unknown node " + node.t);
   }
 
+  // a LAMBDA value, and calling it
+  class Lambda { constructor(params, body, scope) { this.params = params; this.body = body; this.scope = scope; } }
+  function applyLambda(f, args, ctx) {
+    if (!(f instanceof Lambda) || args.length !== f.params.length) return ERR.VALUE;
+    const sc = new Map(f.scope || []); f.params.forEach((p, i) => sc.set(p, args[i]));
+    const old = ctx.scope; ctx.scope = sc;
+    try { return f.body(ctx); } finally { ctx.scope = old; }
+  }
   function compileCall(node, refs) {
     const def = E.functions[node.name];
+    if (def && def.compile) return def.compile(node, refs, compileNode);               // LET, LAMBDA: they read their arguments as written
+    if (!def) {                                                                           // f(3) where f is a LAMBDA held in a name
+      const args0 = node.args.map(n => compileNode(n, refs)), up = node.name.toUpperCase();
+      return ctx => { const f = ctx.scope && ctx.scope.get(up); return f instanceof Lambda ? applyLambda(f, args0.map(a => a(ctx)), ctx) : ERR.NAME; };
+    }
     // A cell given straight to a function is a reference, not a typed value: SUM(A4) with text in A4 is 0,
     // not #VALUE!. So eager functions get it as a 1x1 range (lazy ones such as IF get the value).
     const asRange = n => n.t === "ref" ? { t: "range", sheet: n.sheet, r1: n.r, c1: n.c, r2: n.r, c2: n.c } : n;
     const args = node.args.map(n => compileNode(def && !def.lazy ? asRange(n) : n, refs));
-    if (!def) return () => ERR.NAME;
     if (args.length < def.min || args.length > def.max) return () => ERR.VALUE;        // wrong number of arguments
     if (def.lazy) return ctx => def.fn(args, ctx);                                     // gets the compiled arguments
     return ctx => {
@@ -170,6 +187,6 @@
     return { ok: true, ast, refs, volatile, run: ctx => finalize(fn(ctx), ctx), runRaw: fn };
   }
 
-  Object.assign(E, { compile, finalize, scalar, matrix, lift, isBlock, scalarOp, binary, VOLATILE });
+  Object.assign(E, { Lambda, applyLambda, compile, finalize, scalar, matrix, lift, isBlock, scalarOp, binary, VOLATILE });
   if (typeof module === "object" && module.exports) module.exports = E;
 })(typeof globalThis !== "undefined" ? globalThis : this);

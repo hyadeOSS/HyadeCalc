@@ -201,6 +201,7 @@
   const FN_RE = /([A-Za-z_][A-Za-z0-9_.]*)\(/g;
   async function readSheet(text, ctx, sheet, report, onCells) {
     const { shared, styles, date1904 } = ctx;
+    const arrays = [];                                   // array formulas over several cells: the first cell keeps the formula, the others are filled by it
     const head = text.slice(0, text.indexOf("<sheetData")), dataStart = text.indexOf("<sheetData"), dataEnd = text.indexOf("</sheetData>");
     const tail = dataEnd < 0 ? "" : text.slice(dataEnd);
     let defCol = 64, defRow = 20;
@@ -258,7 +259,7 @@
             if (fa.t === "shared") {
               if (formula) sharedF.set(fa.si, { text: formula, r, c });
               else { const master = sharedF.get(fa.si); formula = master ? (E && E.shiftFormula ? E.shiftFormula(master.text, r - master.r, c - master.c) : master.text) : ""; }
-            } else if (fa.t === "array" && fa.ref && fa.ref.includes(":")) report.lost.arrayFormulas = (report.lost.arrayFormulas || 0) + 1;
+            } else if (fa.t === "array" && fa.ref && fa.ref.includes(":")) arrays.push({ r, c, ref: fa.ref });
             else if (fa.t === "dataTable") formula = "";
             formula = formula.replace(/_xlfn\.|_xlws\./g, "");
             if (formula) { cell.f = formula; report.formulas++; for (const fn of formula.matchAll(FN_RE)) report.functions.add(fn[1].toUpperCase()); }
@@ -268,6 +269,7 @@
         }
       }
     }
+    for (const a of arrays) { const rg = M.parseRange(a.ref); if (!rg) continue; const rootKey = a.r * M.MAX_COLS + a.c; for (let rr = rg.r1; rr <= rg.r2; rr++) for (let cc = rg.c1; cc <= rg.c2; cc++) if (!(rr === a.r && cc === a.c)) { const x = sheet.get(rr, cc); if (x && x.f == null) x.sp = rootKey; } }
     // what the sheet has that we can't keep
     const count = re => (text.match(re) || []).length;
     const add = (key, n) => { if (n) report.lost[key] = (report.lost[key] || 0) + n; };
