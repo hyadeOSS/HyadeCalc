@@ -179,13 +179,23 @@
       setTimeout(() => { try { previous && previous.focus && previous.focus(); } catch (error) {} });
       resolve(value === undefined ? null : value);
     };
-    if (title) box.append(el("div.dialog-head", {}, el("h2", {}, title), el("button.icon-btn", { "aria-label": HC.t("hc.common.close", "Close"), onclick: () => close(null) }, icon("close"))));
+    const titleId = "dlg-" + Math.random().toString(36).slice(2, 8);
+    if (title) box.setAttribute("aria-labelledby", titleId);
+    if (title) box.append(el("div.dialog-head", {}, el("h2", { id: titleId }, title), el("button.icon-btn", { "aria-label": HC.t("hc.common.close", "Close"), onclick: () => close(null) }, icon("close"))));
     const content = typeof body === "function" ? body(close) : body;
     if (content) box.append(content);
     if (buttons.length) box.append(el("div.dialog-foot", {}, buttons.map(b => el("button.btn" + (b.primary ? ".primary" : "") + (b.danger ? ".danger" : ""), { onclick: () => b.onClick ? b.onClick(close) : close(b.value) }, b.label))));
     scrim.append(box);
     scrim.addEventListener("mousedown", event => { if (event.target === scrim) close(null); });
-    scrim.addEventListener("keydown", event => { if (event.key === "Escape") { event.stopPropagation(); close(null); } });
+    scrim.addEventListener("keydown", event => {
+      if (event.key === "Escape") { event.stopPropagation(); close(null); return; }
+      if (event.key !== "Tab") return;                                           // keep the focus inside the dialog
+      const items = [...box.querySelectorAll("a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])")].filter(n => n.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !box.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || !box.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
+    });
     document.body.append(scrim);
     setTimeout(() => (box.querySelector("[autofocus]") || box.querySelector("input, button.primary, button")).focus());
   });

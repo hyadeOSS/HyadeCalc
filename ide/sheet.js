@@ -156,5 +156,5 @@
     renderTabs(); refreshHistory(); G.onSelection(G.range(), G.active());
   });
   $("btn-file").addEventListener("click", event => HC.IO.fileMenu(event.currentTarget));
-  HC.Sheet = { flush, save: () => save(), markDirty, newSheet, get workbook() { return wb; } };
+  HC.Sheet = { flush, save: () => save(), markDirty, newSheet, goTo: i => switchTo(i), get workbook() { return wb; } };
 })();

@@ -8,8 +8,8 @@
   --shade: 0, 0, 0;
   --wash: rgba(10, 16, 14, 0.4);
   --text: #e6ece9;
-  --text-2: #a5b3ae;
-  --text-3: #6c7a75;
+  --text-2: #bac7c2;
+  --text-3: #98a7a1;
   --surface: rgba(var(--ink), 0.035);
   --surface-2: rgba(var(--ink), 0.06);
   --surface-3: rgba(var(--ink), 0.09);
@@ -33,8 +33,8 @@
   --shade: 255, 255, 255;
   --wash: rgba(244, 248, 246, 0.5);
   --text: #18211e;
-  --text-2: #4b5a55;
-  --text-3: #7b8a85;
+  --text-2: #364440;
+  --text-3: #55645f;
   --field: rgba(255, 255, 255, 0.7);
   --menu: rgba(250, 252, 251, 0.94);
   --surface-2: rgba(var(--ink), 0.05);
@@ -305,7 +305,7 @@ input, textarea, select { border: 0; }
 .screen:not(.shown) .obj, .screen:not(.shown) .objects { pointer-events: none; }
 
 /* step 6: other formats */
-.type-tag { font-style: normal; font-weight: 600; font-size: 10px; margin-left: 6px; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); vertical-align: 1px; }
+.type-tag { font-style: normal; font-weight: 600; font-size: 10px; margin-left: 6px; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--text); vertical-align: 1px; }
 .templates.three { grid-template-columns: repeat(3, 1fr); }
 .template:disabled { opacity: 0.5; cursor: not-allowed; }
 label.check { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 13px; cursor: pointer; }
@@ -398,3 +398,32 @@ textarea.field { min-height: 56px; resize: vertical; font: inherit; }
 .tb-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: var(--surface-2); font-size: 13px; box-shadow: inset 0 0 0 1px transparent; }
 .tb-chip i { width: 14px; height: 14px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.4); }
 .tb-chip.on { box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+
+/* step 8: find, command search */
+.find-panel { position: fixed; z-index: 80; top: 128px; right: 24px; width: 340px; padding: 10px; border-radius: var(--r-m); background: var(--surface-2); box-shadow: 0 10px 34px rgba(0, 0, 0, 0.28); display: flex; flex-direction: column; gap: 8px; backdrop-filter: blur(14px); }
+.find-panel.hidden { display: none; }
+.find-row { display: flex; gap: 6px; align-items: center; }
+.find-row.hidden { display: none; }
+.find-row .field { flex: 1; min-width: 0; }
+.find-opts { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.find-count { color: var(--text-2); font-size: 12px; min-height: 16px; }
+.find-count.error { color: #e5484d; }
+.cmd-scrim { align-items: flex-start; padding-top: 14vh; }
+.cmd-box { width: min(560px, 92vw); border-radius: var(--r-l, 16px); background: var(--surface-2); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.cmd-list { max-height: 340px; overflow: auto; display: flex; flex-direction: column; }
+.cmd-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r-m); text-align: left; width: 100%; }
+.cmd-item.on { background: var(--accent-soft); }
+.cmd-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-group { color: var(--text-2); font-style: normal; font-size: 11px; }
+.tb-hidden { display: none !important; }
+.tb-btn.more.hidden { display: none; }
+.tb-overflow { display: flex; flex-wrap: wrap; gap: 4px; max-width: 320px; padding: 6px; align-items: center; }
+.tb-overflow .tb-sep { display: none; }
+
+/* step 8d: accessibility */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.grid-scroll:focus-visible { outline: none; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
+/* contrast: secondary text and the accent button meet WCAG AA in both themes */
+.btn.primary, .btn.primary .ms { color: #06130d; }

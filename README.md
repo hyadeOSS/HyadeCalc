@@ -13,7 +13,7 @@ It is built step by step, one screen at a time.
 | 5 | Pictures and charts (8 chart types, live from the cells), move/resize/copy, paste and drop | done |
 | 6 | `.xlsx` and `.csv` (copy or edit in place), Save as / Export, page setup, preview, printing and PDF | done |
 | 7 | Insert/delete/hide rows and columns, sort, filter, validation, conditional formatting, pivot tables, tables with structured references | done |
-| 8 | Sparklines, the rest of the functions, accessibility, store release | |
+| 8 | Dynamic arrays, LET/LAMBDA, ~100 more functions, sparklines, find and replace, command search, accessibility | done |
 
 ### Requirements
 
@@ -35,6 +35,8 @@ A hyadeOS that serves the Store's trusted apps on the system's origin (HyadeCalc
 - `ide/csv.js`, `ide/xml.js`, `ide/xlsx-read.js`, `ide/xlsx-write.js`: `.csv` and `.xlsx` reading and writing (pure, JSZip from the desktop). `ide/io.js`: opening (copy or direct), Save as / Export, file browser, settings, import report.
 - `ide/print-layout.js`, `ide/print-render.js`, `ide/print.js`, `engine/pdf.js`: page splitting, page painting (shares the grid's cell painter), page setup and preview, PDF writer (each page a JPEG: the text isn't selectable).
 - `ide/data-ui.js`, `ide/validation-ui.js`, `ide/condfmt-ui.js`, `ide/pivot-ui.js`, `ide/table-ui.js`: the Data menu tools. Pure parts: `ide/validation.js`, `engine/condfmt.js`, `engine/pivot.js`, `engine/tables.js` (structured references).
+- `engine/functions/extra.js`, `engine/functions/dynamic.js`: financial, regression, distribution, matrix, base-conversion, text and date functions; dynamic arrays, LET, LAMBDA. Results that fill several cells ("spill") are written by `engine/graph.js`. `engine/sparkline.js`, `ide/sparkline-ui.js`: sparklines.
+- `ide/find.js`, `ide/find-ui.js`, `ide/commands.js`, `ide/toolbar-overflow.js`, `ide/a11y.js`: find and replace, command search and shortcuts, the toolbar's "more" menu, screen-reader support.
 - `ide/files.js`, `ide/home.js`, `ide/app.js`: workbooks on disk, the welcome screen, the start.
 - `dev/server.js`: a stand-in for hyadeOS for development: `node dev/server.js [port] [hyadeOS folder]`.
 - `test/model.test.js`, `test/engine.test.js`, `test/graph.test.js`: unit tests (`node test/<name>.test.js`); `test/csv`, `xlsx-read`, `xlsx-write`, `pdf`, `print`: the file formats and printing (`test/check_xlsx.py` checks written files with openpyxl and LibreOffice); `test/*.e2e.js`: browser checks against the stand-in, each on a fresh `dev/server.js`.

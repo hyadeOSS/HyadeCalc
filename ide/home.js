@@ -116,7 +116,10 @@
     main.append(el("div.tips", {},
       tip("function", t("hc.learn.formulas", "Formulas like Excel"), t("hc.learn.formulas-text", "Type = and use 250+ functions, in English or in your language.")),
       tip("cloud_off", t("hc.learn.offline", "Works offline"), t("hc.learn.offline-text", "Everything runs on your computer: your workbooks stay yours.")),
-      tip("swap_horiz", t("hc.learn.xlsx", "Opens and saves .xlsx and .csv"), t("hc.learn.xlsx-text", "Swap files with Excel and LibreOffice without losing formats or formulas."))));
+      tip("swap_horiz", t("hc.learn.xlsx", "Opens and saves .xlsx and .csv"), t("hc.learn.xlsx-text", "Swap files with Excel and LibreOffice without losing formats or formulas.")),
+      tip("table_view", t("hc.learn.data", "Data tools"), t("hc.learn.data-text", "Sort, filter, validate, colour by rules, tables and pivot tables: Data menu in the toolbar.")),
+      tip("data_array", t("hc.learn.arrays", "Dynamic arrays"), t("hc.learn.arrays-text", "=SORT(A2:A20), =FILTER(…), =SEQUENCE(5): the result fills the cells below; A1# points at all of it. LET and LAMBDA work too.")),
+      tip("keyboard", t("hc.learn.keys", "Shortcuts"), t("hc.learn.keys-text", "Ctrl+K or Shift twice: search every command. Ctrl+F / Ctrl+H: find and replace. Ctrl+; today's date. Ctrl+P: print and PDF."))));
   }
 
   // ---------------------------------------------------------------- new / open / rename / delete
