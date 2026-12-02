@@ -129,5 +129,17 @@ const eq = assert.deepStrictEqual;
     eq([at(2, 2).type, at(2, 2).op, at(2, 2).v1], ["textLength", "lte", 5]); eq([at(3, 2).type, at(3, 2).v1], ["custom", "=COUNTIF($C$4:$C$9,C4)=1"]);
     eq([at(0, 3).op, at(0, 3).alert], ["notBetween", undefined]); eq(report.lost.dataValidations, undefined);
   });
+  await test("conditional formatting: all kinds of rules are read, in priority order, with their formats", async () => {
+    const { wb, report } = await open("conditional.xlsx"), cf = wb.sheet(0).condFormats, by = (t, f) => cf.find(r => r.type === t && (!f || f(r)));
+    eq(report.lost.conditionalFormatting, undefined); eq(cf.length, 15);
+    const cell = by("cell", r => r.op === "gt"); eq([cell.v1, cell.style.fl, cell.style.c, cell.style.b], [50, "#ffc7ce", "#9c0006", true]); eq(cell.ranges, [{ r1: 0, c1: 0, r2: 9, c2: 0 }]);
+    eq(by("cell", r => r.op === "between").style, { c: "#006100", i: true }); eq([by("cell", r => r.op === "between").v1, by("cell", r => r.op === "between").v2], [10, 30]);
+    eq(by("text", r => r.op === "contains").text, "item 1"); eq(by("text", r => r.op === "begins").text, "item");
+    eq([by("top").n, by("top").percent], [2, undefined]); eq([by("bottom").n, by("bottom").percent], [30, true]); eq(by("average").op, "above"); assert.ok(by("duplicate") && by("blank"));
+    const f = by("formula"); eq([f.f, f.stop], ["$A1>$C1*10", true]);
+    eq(by("scale", r => r.points.length === 3).points.map(p => p.color), ["#f8696b", "#ffeb84", "#63be7b"]); eq(by("scale", r => r.points.length === 2).points.map(p => p.type), ["min", "max"]);
+    eq(by("bar").color, "#638ec6"); eq([by("icons", r => r.set === "3arrows").reverse, by("icons", r => r.set === "3arrows").hideValue], [true, true]);
+    const traffic = by("icons", r => r.set === "4traffic"); eq(traffic.points, [{ type: "num", val: 10 }, { type: "num", val: 50 }, { type: "num", val: 90 }].sort((a, b) => a.val - b.val));
+  });
   console.log(`\n${passed} passed${failed ? `, ${failed} FAILED` : ""}`); process.exitCode = failed ? 1 : 0;
 })();

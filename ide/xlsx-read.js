@@ -3,7 +3,7 @@
 // It keeps values, formulas, styles, number formats, sizes, merges, frozen panes, pictures and charts, and reports what it can't
 // keep (data validation, conditional formatting, tables, pivots, macros...). Pure: JSZip comes from the page (or the test).
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) { require("./validation.js"); module.exports = factory(require("./xml.js"), require("./model.js"), globalThis.HyadeCalcEngine); }    // load the engine first in tests
+  if (typeof module === "object" && module.exports) { require("./validation.js"); require("../engine/condfmt.js"); module.exports = factory(require("./xml.js"), require("./model.js"), globalThis.HyadeCalcEngine); }    // load the engine first in tests
   else root.HyadeCalcXlsxRead = factory(root.HyadeCalcXml, root.HyadeCalcModel, root.HyadeCalcEngine);
 })(typeof self !== "undefined" ? self : this, function (X, M, E) {
   "use strict";
@@ -121,7 +121,15 @@
       if (code && code !== "General") { st.nf = code; dateXf[i] = isDateCode(code); }
       return wb.styleId(st);
     }
-    return { styleOf: i => { i = Number(i) || 0; if (i >= xfs.length) return 0; if (cache[i] === undefined) cache[i] = build(i); return cache[i]; }, isDate: i => { i = Number(i) || 0; if (i < xfs.length && cache[i] === undefined) cache[i] = build(i); return !!dateXf[i]; }, count: xfs.length };
+    // differential formats (what conditional formatting applies)
+    const dxfs = X.kids(X.child(root, "dxfs"), "dxf").map(d => {
+      const st = {}, font = X.child(d, "font"), fill = X.child(d, "fill");
+      if (font) { if (flag(font, "b")) st.b = true; if (flag(font, "i")) st.i = true; if (X.child(font, "u") && val(font, "u") !== "none") st.u = true; if (flag(font, "strike")) st.st = true; const c = colorOf(X.child(font, "color"), theme); if (c) st.c = c; }
+      const pat = fill && X.child(fill, "patternFill");
+      if (pat) { const c = colorOf(X.child(pat, "bgColor"), theme) || colorOf(X.child(pat, "fgColor"), theme); if (c && pat.attrs.patternType !== "none") st.fl = c; }
+      return st;
+    });
+    return { dxf: i => dxfs[Number(i)] || {}, styleOf: i => { i = Number(i) || 0; if (i >= xfs.length) return 0; if (cache[i] === undefined) cache[i] = build(i); return cache[i]; }, isDate: i => { i = Number(i) || 0; if (i < xfs.length && cache[i] === undefined) cache[i] = build(i); return !!dateXf[i]; }, count: xfs.length };
   }
 
   // ------------------------------------------------------------------ page setup (print)
@@ -259,7 +267,62 @@
       }
       if (skipped) report.lost.dataValidations = (report.lost.dataValidations || 0) + skipped;
     }
-    add("conditionalFormatting", count(/<conditionalFormatting\b/g)); add("hyperlinks", count(/<hyperlink\b/g)); add("tables", count(/<tablePart\b/g));
+    { // conditional formatting
+      const CFm = (typeof globalThis !== "undefined" && globalThis.HyadeCalcCondFmt) || null;
+      let skipped = 0;
+      const bound = (raw, isText) => { const v = X.unescape(raw).trim(); if (/^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(v)) return Number(v); const q = /^"([\s\S]*)"$/.exec(v); if (q) return q[1].replace(/""/g, '"'); return "=" + v; };
+      const point = cv => { const a = quickAttrs(cv), ty = a.type; if (ty === "min" || ty === "max") return { type: ty }; if (ty === "num" || ty === "percent" || ty === "percentile") return Number.isFinite(Number(a.val)) ? { type: ty, val: Number(a.val) } : null; return null; };
+      const found = [];
+      for (const m of text.matchAll(/<conditionalFormatting\b([^>]*)>([\s\S]*?)<\/conditionalFormatting>/g)) {
+        const sq = quickAttrs(m[1]).sqref || "", ranges = sq.split(/\s+/).map(x => M.parseRange(x)).filter(Boolean);
+        for (const rm of m[2].matchAll(/<cfRule\b([^>]*?)(?:\/>|>([\s\S]*?)<\/cfRule>)/g)) {
+          const a = quickAttrs(rm[1]), body = rm[2] || "", fs = [...body.matchAll(/<formula>([\s\S]*?)<\/formula>/g)].map(x => x[1]);
+          const base = { ranges, stop: a.stopIfTrue === "1" || a.stopIfTrue === "true" || undefined, style: a.dxfId !== undefined && styles.dxf ? styles.dxf(a.dxfId) : {} };
+          let rule = null;
+          switch (a.type) {
+            case "cellIs": { const OPM = { lessThan: "lt", lessThanOrEqual: "lte", equal: "equal", notEqual: "notEqual", greaterThanOrEqual: "gte", greaterThan: "gt", between: "between", notBetween: "notBetween" }; if (OPM[a.operator] && fs.length) rule = { ...base, type: "cell", op: OPM[a.operator], v1: bound(fs[0]), v2: fs[1] !== undefined ? bound(fs[1]) : undefined }; break; }
+            case "containsText": rule = { ...base, type: "text", op: "contains", text: X.unescape(a.text || "") }; break;
+            case "notContainsText": rule = { ...base, type: "text", op: "notContains", text: X.unescape(a.text || "") }; break;
+            case "beginsWith": rule = { ...base, type: "text", op: "begins", text: X.unescape(a.text || "") }; break;
+            case "endsWith": rule = { ...base, type: "text", op: "ends", text: X.unescape(a.text || "") }; break;
+            case "containsBlanks": rule = { ...base, type: "blank" }; break; case "notContainsBlanks": rule = { ...base, type: "notBlank" }; break;
+            case "containsErrors": rule = { ...base, type: "error" }; break; case "notContainsErrors": rule = { ...base, type: "noError" }; break;
+            case "top10": rule = { ...base, type: a.bottom === "1" || a.bottom === "true" ? "bottom" : "top", n: Number(a.rank) || 10, percent: a.percent === "1" || a.percent === "true" }; break;
+            case "aboveAverage": { const below = a.aboveAverage === "0" || a.aboveAverage === "false", eq = a.equalAverage === "1" || a.equalAverage === "true"; rule = { ...base, type: "average", op: below ? (eq ? "belowEq" : "below") : (eq ? "aboveEq" : "above") }; break; }
+            case "duplicateValues": rule = { ...base, type: "duplicate" }; break; case "uniqueValues": rule = { ...base, type: "unique" }; break;
+            case "expression": if (fs.length) rule = { ...base, type: "formula", f: X.unescape(fs[0]).trim() }; break;
+            case "colorScale": {
+              const cs = /<colorScale>([\s\S]*?)<\/colorScale>/.exec(body); if (!cs) break;
+              const pts = [...cs[1].matchAll(/<cfvo\b([^>]*?)\/?>/g)].map(x => point(x[1])), cols = [...cs[1].matchAll(/<color\b([^>]*?)\/?>/g)].map(x => colorOf({ attrs: quickAttrs(x[1]) }, ctx.theme));
+              if ([2, 3].includes(pts.length) && pts.length === cols.length && pts.every(Boolean) && cols.every(Boolean)) rule = { ranges, type: "scale", points: pts.map((p, i) => ({ ...p, color: cols[i] })) };
+              break;
+            }
+            case "dataBar": {
+              const db = /<dataBar\b[^>]*>([\s\S]*?)<\/dataBar>/.exec(body); if (!db) break;
+              const pts = [...db[1].matchAll(/<cfvo\b([^>]*?)\/?>/g)].map(x => point(x[1])), col = /<color\b([^>]*?)\/?>/.exec(db[1]), c = col && colorOf({ attrs: quickAttrs(col[1]) }, ctx.theme);
+              if (c) rule = { ranges, type: "bar", color: c, points: pts.length === 2 && pts.every(Boolean) ? pts : undefined };
+              break;
+            }
+            case "iconSet": {
+              const is = /<iconSet\b([^>]*)>([\s\S]*?)<\/iconSet>/.exec(body); if (!is) break;
+              const ia = quickAttrs(is[1]), name = ia.iconSet || "3TrafficLights1", n = Number(name[0]) || 3, fam = /Arrows/.test(name) ? "arrows" : /Traffic|RedToBlack/.test(name) ? "traffic" : /Signs|Symbols|Flags/.test(name) ? "symbols" : "rating";
+              let set = n + fam; if (!CFm || !CFm.ICON_SETS[set]) set = fam === "rating" ? "5rating" : fam === "arrows" ? (n >= 5 ? "5arrows" : n === 4 ? "4arrows" : "3arrows") : fam === "traffic" ? (n >= 4 ? "4traffic" : "3traffic") : "3symbols";
+              const want = CFm && CFm.ICON_SETS[set] || n, pts = [...is[2].matchAll(/<cfvo\b([^>]*?)\/?>/g)].map(x => point(x[1]) || null).slice(1);
+              const final = pts.length === want - 1 && pts.every(p => p && (p.type === "num" || p.type === "percent" || p.type === "percentile")) ? pts : undefined;
+              rule = { ranges, type: "icons", set, points: final, reverse: ia.reverse === "1" || ia.reverse === "true" || undefined, hideValue: ia.showValue === "0" || ia.showValue === "false" || undefined };
+              break;
+            }
+          }
+          const priority = Number(a.priority) || 1e6;
+          const cleaned = rule && CFm ? CFm.clean({ ...rule, id: "x" }, M.MAX_ROWS, M.MAX_COLS) : null;
+          if (cleaned) found.push([priority, cleaned]); else skipped++;
+        }
+      }
+      found.sort((x, y) => x[0] - y[0]).forEach(([, r], i) => { r.id = "cf" + (i + 1); sheet.condFormats.push(r); });
+      if (skipped) report.lost.conditionalFormatting = (report.lost.conditionalFormatting || 0) + skipped;
+    }
+    void 0;
+     add("hyperlinks", count(/<hyperlink\b/g)); add("tables", count(/<tablePart\b/g));
     { // an AutoFilter on the sheet itself (not on a table): its block and the values left showing
       const af = /<autoFilter\b([^>]*?)(\/>|>([\s\S]*?)<\/autoFilter>)/.exec(tail);
       if (af) {

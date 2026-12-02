@@ -58,11 +58,22 @@ if os.path.exists(f):
     ok(dv["C1"].operator == "greaterThan" and dv["C1"].formula1 == "A10" and not dv["C1"].allow_blank, "decimal > formula")
     ok(dv["C4"].type == "custom" and dv["C4"].formula1 == "COUNTIF($C$4:$C$9,C4)=1", "custom formula")
     ok(not dv["D1"].showErrorMessage, "no error alert kept")
+f = os.path.join(d, "rt-conditional.xlsx")
+if os.path.exists(f):
+    ws = openpyxl.load_workbook(f).worksheets[0]
+    rules = [(str(rng.sqref), r) for rng, lst in ws.conditional_formatting._cf_rules.items() for r in lst]
+    ok(len(rules) == 15, f"{len(rules)} conditional rules seen by openpyxl")
+    kinds = sorted(r.type for _, r in rules)
+    ok(kinds.count("cellIs") == 2 and kinds.count("colorScale") == 2 and "dataBar" in kinds and kinds.count("iconSet") == 2 and "top10" in kinds and "expression" in kinds and "duplicateValues" in kinds, "rule kinds: " + ",".join(sorted(set(kinds))))
+    red = [r for _, r in rules if r.type == "cellIs" and r.operator == "greaterThan"][0]
+    ok(red.dxf is not None and red.dxf.font.b and red.dxf.fill.bgColor.rgb in ("FFFFC7CE", "00FFC7CE"), "the red format kept its fill and bold")
+    ok(any(r.type == "expression" and r.stopIfTrue for _, r in rules), "stopIfTrue kept")
+    ok(sorted(r.priority for _, r in rules) == list(range(1, 16)), "priorities 1..15")
 # LibreOffice: open, recalc and convert to CSV and PDF
 soffice = subprocess.run("which soffice libreoffice", shell=True, capture_output=True, text=True).stdout.split()
 if soffice:
     out = tempfile.mkdtemp()
-    for n in ["rt-basic.xlsx", "rt-styles.xlsx", "rt-objects.xlsx", "rt-validation.xlsx", "hostile.xlsx"]:
+    for n in ["rt-basic.xlsx", "rt-styles.xlsx", "rt-objects.xlsx", "rt-validation.xlsx", "rt-conditional.xlsx", "hostile.xlsx"]:
         p = os.path.join(d, n)
         if not os.path.exists(p): continue
         for fmt in ("csv", "pdf"):

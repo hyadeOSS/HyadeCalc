@@ -232,7 +232,7 @@
   }
 
   class Sheet {
-    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; this.objects = []; this.page = null; this.filter = null; this.validations = []; }
+    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; this.objects = []; this.page = null; this.filter = null; this.validations = []; this.condFormats = []; }
     get(r, c) { return this.cells.get(key(r, c)) || null; }
     // a cell exists while it holds a value, a formula or a style
     set(r, c, cell) { if (cell == null || (cell.v == null && cell.f == null && !cell.s)) this.cells.delete(key(r, c)); else this.cells.set(key(r, c), cell); }
@@ -266,6 +266,7 @@
       if (this.page) o.page = this.page;
       if (this.filter) o.filter = this.filter;
       if (this.validations.length) o.validations = this.validations;
+      if (this.condFormats.length) o.condFormats = this.condFormats;
       return o;
     }
     static fromJSON(o) {
@@ -282,6 +283,8 @@
       const page = cleanPage(o.page); if (page) sheet.page = page;
       const filter = cleanFilter(o.filter); if (filter) sheet.filter = filter;
       const V = (typeof globalThis !== "undefined" && globalThis.HyadeCalcValidation) || null;
+      const CF = (typeof globalThis !== "undefined" && globalThis.HyadeCalcCondFmt) || null;
+      if (CF && Array.isArray(o.condFormats)) o.condFormats.slice(0, 500).forEach((x, i) => { const c = CF.clean({ ...x, id: x.id || "cf" + (i + 1) }, MAX_ROWS, MAX_COLS); if (c) sheet.condFormats.push(c); });
       if (V && Array.isArray(o.validations)) for (const v of o.validations.slice(0, 500)) { const c = V.clean(v, MAX_ROWS, MAX_COLS); if (c) sheet.validations.push(c); }
       return sheet;
     }
@@ -291,7 +294,7 @@
   // A group is one user action: { cells: [{ sheet, r, c, before, after }], sizes: [{ sheet, axis, index, before, after }] }.
   class History {
     constructor(limit) { this.limit = limit || 500; this.undoStack = []; this.redoStack = []; }
-    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length) && !(group.merges && group.merges.length) && !(group.freezes && group.freezes.length) && !(group.objects && group.objects.length) && !group.struct && !(group.hides && group.hides.length) && !(group.filters && group.filters.length) && !(group.validations && group.validations.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
+    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length) && !(group.merges && group.merges.length) && !(group.freezes && group.freezes.length) && !(group.objects && group.objects.length) && !group.struct && !(group.hides && group.hides.length) && !(group.filters && group.filters.length) && !(group.validations && group.validations.length) && !(group.condFormats && group.condFormats.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
     canUndo() { return this.undoStack.length > 0; }
     canRedo() { return this.redoStack.length > 0; }
     undo() { const g = this.undoStack.pop(); if (g) this.redoStack.push(g); return g || null; }
@@ -302,7 +305,7 @@
   class Workbook {
     constructor(sheets, Engine, options) {
       this.sheets = sheets && sheets.length ? sheets : [new Sheet("Sheet1")]; this.history = new History();
-      this.styles = [{}]; this._styleIds = new Map([["{}", 0]]); this.objRev = 0;
+      this.styles = [{}]; this._styleIds = new Map([["{}", 0]]); this.objRev = 0; this.dataRev = 0;
       for (const st of (options && options.styles) || []) this.styleId(st);
       this.engine = Engine ? new Engine(this, options) : null;
       if (this.engine) this.engine.rebuild();
@@ -352,6 +355,7 @@
     }
     // only the cells whose content changed need the formulas calculated again (not a style change)
     _recalc(group) {
+      this.dataRev++;
       if (!this.engine) return;
       const changed = group.cells.filter(ch => { const a = ch.before, b = ch.after; return !a || !b || a.f !== b.f || a.v !== b.v; });
       if (changed.length) this.engine.update(changed.map(ch => ({ sheet: ch.sheet, r: ch.r, c: ch.c })));
@@ -469,6 +473,7 @@
       for (const og of group.objects || []) { this.sheets[og.sheet].objects = (undo ? og.before : og.after).map(o => ({ ...o })); this.objRev++; }
       for (const fz of group.freezes || []) this.sheets[fz.sheet].freeze = { ...(undo ? fz.before : fz.after) };
       for (const h of group.hides || []) this.sheets[h.sheet][h.axis].setHidden(h.index, undo ? h.before : h.after);
+      for (const cg of group.condFormats || []) { this.sheets[cg.sheet].condFormats = JSON.parse(JSON.stringify(undo ? cg.before : cg.after)); this.dataRev++; }
       for (const vg of group.validations || []) this.sheets[vg.sheet].validations = JSON.parse(JSON.stringify(undo ? vg.before : vg.after));
       for (const fg of group.filters || []) { const sh = this.sheets[fg.sheet], d = undo ? fg.before : fg.after; sh.filter = d ? JSON.parse(JSON.stringify(d)) : null; this.applyFilter(fg.sheet); }
       if (group.struct) { const snap = undo ? group.struct.before : group.struct.after; this._restoreStruct(snap); this._structDone(); return group; }
@@ -482,6 +487,15 @@
       if (JSON.stringify(before) === JSON.stringify(after)) return false;
       sheet.validations = JSON.parse(JSON.stringify(after));
       this.history.push({ cells: [], sizes: [], validations: [{ sheet: sheetIndex, before: JSON.parse(JSON.stringify(before)), after }] });
+      return true;
+    }
+    // ---- conditional formatting rules of a sheet (the whole list is replaced and undone together)
+    setCondFormats(sheetIndex, list) {
+      const sheet = this.sheets[sheetIndex], CF = (typeof globalThis !== "undefined" && globalThis.HyadeCalcCondFmt) || null;
+      const after = (list || []).map((x, i) => CF ? CF.clean({ ...x, id: x.id || "cf" + (i + 1) }, MAX_ROWS, MAX_COLS) : x).filter(Boolean), before = sheet.condFormats;
+      if (JSON.stringify(before) === JSON.stringify(after)) return false;
+      sheet.condFormats = JSON.parse(JSON.stringify(after)); this.dataRev++;
+      this.history.push({ cells: [], sizes: [], condFormats: [{ sheet: sheetIndex, before: JSON.parse(JSON.stringify(before)), after }] });
       return true;
     }
     // ---- sorting: rows of a block are rearranged by one or more columns. keys: [{ c, desc }]. Formulas move with their row.
@@ -564,7 +578,7 @@
       const sh = this.sheets[si];
       return {
         sheet: si, cells: new Map(sh.cells), rows: sh.rows.snapshot(), cols: sh.cols.snapshot(), colStyles: new Map(sh.colStyles), rowStyles: new Map(sh.rowStyles),
-        merges: sh.merges.map(m => ({ ...m })), freeze: { ...sh.freeze }, page: sh.page ? JSON.parse(JSON.stringify(sh.page)) : null, filter: sh.filter ? JSON.parse(JSON.stringify(sh.filter)) : null, validations: JSON.parse(JSON.stringify(sh.validations)),
+        merges: sh.merges.map(m => ({ ...m })), freeze: { ...sh.freeze }, page: sh.page ? JSON.parse(JSON.stringify(sh.page)) : null, filter: sh.filter ? JSON.parse(JSON.stringify(sh.filter)) : null, validations: JSON.parse(JSON.stringify(sh.validations)), condFormats: JSON.parse(JSON.stringify(sh.condFormats)),
         objects: this.sheets.map(x => x.objects.map(o => cloneObject(o))), ext: []
       };
     }
@@ -572,11 +586,11 @@
       const others = snap.ext;
       const sh = this.sheets[snap.sheet];
       sh.cells = new Map(snap.cells); sh.rows.restore(snap.rows); sh.cols.restore(snap.cols); sh.colStyles = new Map(snap.colStyles); sh.rowStyles = new Map(snap.rowStyles);
-      sh.merges = snap.merges.map(m => ({ ...m })); sh.freeze = { ...snap.freeze }; sh.page = snap.page ? JSON.parse(JSON.stringify(snap.page)) : null; sh.filter = snap.filter ? JSON.parse(JSON.stringify(snap.filter)) : null; sh.validations = JSON.parse(JSON.stringify(snap.validations || []));
+      sh.merges = snap.merges.map(m => ({ ...m })); sh.freeze = { ...snap.freeze }; sh.page = snap.page ? JSON.parse(JSON.stringify(snap.page)) : null; sh.filter = snap.filter ? JSON.parse(JSON.stringify(snap.filter)) : null; sh.validations = JSON.parse(JSON.stringify(snap.validations || [])); sh.condFormats = JSON.parse(JSON.stringify(snap.condFormats || []));
       snap.objects.forEach((list, i) => { this.sheets[i].objects = list.map(o => cloneObject(o)); }); this.objRev++;
       for (const [j, key, cell] of others) this.sheets[j].cells.set(key, cell);
     }
-    _structDone() { this.objRev++; if (this.engine) this.engine.rebuild(); this.sheets.forEach((sh, i) => { if (sh.filter || sh.rows.fil.size) this.applyFilter(i); }); }
+    _structDone() { this.objRev++; this.dataRev++; if (this.engine) this.engine.rebuild(); this.sheets.forEach((sh, i) => { if (sh.filter || sh.rows.fil.size) this.applyFilter(i); }); }
     _boundStructHistory() {
       // snapshots of big sheets are heavy: keep only the latest few
       let kept = 0;
@@ -632,6 +646,8 @@
       // frozen panes
       const fkey = rows ? "rows" : "cols";
       if (sh.freeze[fkey]) { const f = sh.freeze[fkey]; sh.freeze[fkey] = del ? Math.max(0, f - Math.max(0, Math.min(f, end + 1) - index)) : (index < f ? f + count : f); }
+      // conditional formats follow their cells
+      if (sh.condFormats.length && R && R.restructureRange) sh.condFormats = sh.condFormats.map(cf => { const ranges = cf.ranges.map(g => R.restructureRange(g, axisName, kind, index, count)).filter(Boolean); return ranges.length ? { ...cf, ranges } : null; }).filter(Boolean);
       // validation rules follow their cells
       if (sh.validations.length && R && R.restructureRange) sh.validations = sh.validations.map(v => { const nr = R.restructureRange(v.range, axisName, kind, index, count); return nr ? { ...v, range: nr } : null; }).filter(Boolean);
       // the AutoFilter's block

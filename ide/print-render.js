@@ -66,6 +66,9 @@
       for (const [r, id] of sheet.rowStyles) if (r >= a && r <= b) { const fl = wb.style(id).fl; if (fl) fill({ x: left, y: yOf(r), x2: right, y2: yOf(r + 1) }, fl); }
       for (let i = 0; i < list.length; i += 3) { const cell = list[i + 2]; if (!cell.s) continue; const fl = wb.style(cell.s).fl; if (fl) fill(box(list[i], list[i + 1]), fl); }
       for (const mm of mv) { const top0 = sheet.get(mm.r1, mm.c1), fl = wb.style(top0 ? top0.s || 0 : sheet.defaultStyle(mm.r1, mm.c1)).fl; if (fl) fill(box(0, 0, mm), fl); }
+      const cfm = G.cfBlock(sheet, a, b, pg.c1, pg.c2);
+      if (cfm) for (const [key, res] of cfm) { const f = G.cfFill(res); if (f) { const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS; fill(box(r, c, sheet.mergeAt(r, c)), f); } }
+      if (cfm) for (const [key, res] of cfm) { if (res.bar || res.icon) { const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS; G.cfDecorate(ctx, res, box(r, c)); } }
       // borders
       const sides = (bd, bx) => {
         for (const side of ["t", "r", "b", "l"]) {
@@ -83,7 +86,7 @@
       for (const mm of mv) { const top0 = sheet.get(mm.r1, mm.c1); if (top0 && top0.s && wb.style(top0.s).bd) sides(wb.style(top0.s).bd, box(0, 0, mm)); }
       // text: the grid's own painter, with the page's scale applied
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-      for (let i = 0; i < list.length; i += 3) paintCell(ctx, sheet, list[i], list[i + 1], list[i + 2], pg.c2, box(list[i], list[i + 1]), target, s);
+      for (let i = 0; i < list.length; i += 3) { const res = cfm && cfm.get(list[i] * MAX_COLS + list[i + 1]); if (res && res.hideValue) continue; paintCell(ctx, sheet, list[i], list[i + 1], list[i + 2], pg.c2, box(list[i], list[i + 1]), target, s, res && res.style); }
       for (const mm of mv) { const top0 = sheet.get(mm.r1, mm.c1); if (top0) paintCell(ctx, sheet, mm.r1, mm.c1, top0, pg.c2, box(0, 0, mm), { ctx, colors: INK, spill: false }, s); }
       ctx.restore();
       // pictures and charts that sit on this part of the page
@@ -108,11 +111,11 @@
     return canvas;
   }
   // one cell: the grid draws in sheet pixels, so scale the context to the page for the duration
-  function paintCell(ctx, sheet, r, c, cell, lastCol, bx, target, s) {
+  function paintCell(ctx, sheet, r, c, cell, lastCol, bx, target, s, ov) {
     ctx.save();
     ctx.translate(bx.x, bx.y); ctx.scale(s, s);
     const local = { x: 0, y: 0, x2: (bx.x2 - bx.x) / s, y2: (bx.y2 - bx.y) / s };
-    G.drawCell(sheet, r, c, cell, lastCol, local, target);
+    G.drawCell(sheet, r, c, cell, lastCol, local, target, ov);
     ctx.restore();
   }
   HC.PrintRender = { plan, drawPage, autoArea };

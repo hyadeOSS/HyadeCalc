@@ -213,7 +213,7 @@
     evalWith(text, s, r, c, override) {
       const comp = this._compile(text); if (!comp.ok) return ERR.NAME;
       const env = this.ctx.env, get = env.getValue;
-      const ctx = { ...this.ctx, sheet: s, row: r, col: c, env: { ...env, getValue: (ss, rr, cc) => ss === s && rr === r && cc === c ? (override === undefined ? null : override) : get(ss, rr, cc) } };
+      const ctx = { ...this.ctx, sheet: s, row: r, col: c, env: { ...env, getValue: (ss, rr, cc) => ss === s && rr === r && cc === c && override !== E.NO_OVERRIDE ? (override === undefined ? null : override) : get(ss, rr, cc) } };
       try { return comp.run(ctx); } catch (error) { return ERR.VALUE; }
     }
     _eval(id) {
@@ -227,6 +227,6 @@
     }
   }
 
-  Object.assign(E, { Engine });
+  Object.assign(E, { Engine, NO_OVERRIDE: Object.freeze({}) });
   if (typeof module === "object" && module.exports) module.exports = E;
 })(typeof globalThis !== "undefined" ? globalThis : this);

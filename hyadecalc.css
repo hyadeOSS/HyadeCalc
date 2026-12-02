@@ -378,3 +378,14 @@ textarea.field { min-height: 56px; resize: vertical; font: inherit; }
 .val-tip.hidden { display: none; }
 .val-list { max-height: 240px; }
 .menu-item.active { background: var(--accent-soft); }
+
+.cf-dialog { width: min(520px, 94vw); }
+.cf-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.cf-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r-m); background: var(--surface-2); }
+.cf-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cf-text span { color: var(--text-2); font-size: 12px; }
+.cf-sw { width: 40px; height: 22px; border-radius: 5px; display: inline-grid; place-items: center; font-style: normal; font-size: 12px; box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.3); flex: none; }
+.cf-color { display: flex; align-items: center; gap: 8px; }
+.cf-color span { flex: 1; color: var(--text-2); font-size: 13px; }
+.cf-color input[type=color] { width: 42px; height: 28px; padding: 0; border: 0; background: none; }
+.cf-scale { height: 12px; border-radius: 6px; margin-top: 6px; }

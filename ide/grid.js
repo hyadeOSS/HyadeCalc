@@ -88,8 +88,9 @@
     return { text: M.display(cell, decimal()), color: null };
   }
   G.shownText = cell => shownText(cell, G.wb.style(cell.s));
-  G.drawCell = (sh, r, c, cell, lastCol, box, target) => drawCell(sh, r, c, cell, lastCol, box, target);
-  const fillOf = (sh, r, c, cell) => G.wb.style(cell ? cell.s || 0 : sh.defaultStyle(r, c)).fl || null;
+  G.drawCell = (sh, r, c, cell, lastCol, box, target, ov) => drawCell(sh, r, c, cell, lastCol, box, target, ov);
+  let curCf = null;
+  const fillOf = (sh, r, c, cell) => { const res = curCf && curCf.get(r * MAX_COLS + c), cf = res && G.cfFill(res); return cf || G.wb.style(cell ? cell.s || 0 : sh.defaultStyle(r, c)).fl || null; };
   const wrapCache = new Map();
   function wrapLines(text, maxW, cx) {
     cx = cx || ctx;
@@ -165,6 +166,70 @@
   const rowAt = y => { const sh = sheet(), rel = y - HEAD_H; return sh.rows.indexAt(rel < sh.rows.offset(sh.freeze.rows) ? rel : rel + scroll.scrollTop); };
   // the box of a cell on screen; a merged block is one box
   const boxOf = (r, c) => { const m = sheet().mergeAt(r, c), r1 = m ? m.r1 : r, r2 = m ? m.r2 : r, c1 = m ? m.c1 : c, c2 = m ? m.c2 : c; return { x: colX(c1), y: rowY(r1), x2: colRight(c2), y2: rowBottom(r2) }; };
+
+  // ------------------------------------------------------------------ conditional formatting
+  const CF = window.HyadeCalcCondFmt;
+  G.cfResolver = sh => {
+    if (!CF || !sh.condFormats.length) return null;
+    const hit = sh._cf, wbk = G.wb;
+    if (hit && hit.rev === wbk.dataRev && hit.rules === sh.condFormats) return hit.resolve;
+    const eachValue = (g, fn) => {
+      const area = (g.r2 - g.r1 + 1) * (g.c2 - g.c1 + 1);
+      if (area <= sh.cells.size || area <= 20000) { for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) { const x = sh.get(r, c); fn(x ? x.v : null, r, c); } }
+      else for (const [k, x] of sh.cells) { const r = Math.floor(k / MAX_COLS), c = k % MAX_COLS; if (r >= g.r1 && r <= g.r2 && c >= g.c1 && c <= g.c2) fn(x.v, r, c); }
+    };
+    const idx = wbk.sheets.indexOf(sh);
+    const resolve = CF.makeResolver(sh.condFormats, { eachValue, evalFormula: (text, r, c) => wbk.engine ? wbk.engine.evalWith(text, idx, r, c, E.NO_OVERRIDE) : null, shift: (text, dr, dc) => E.shiftFormula(text, dr, dc) });
+    sh._cf = { rev: wbk.dataRev, rules: sh.condFormats, resolve };
+    return resolve;
+  };
+  // the results for every cell of a block: Map(key -> result), or null
+  G.cfBlock = (sh, ra, rb, ca, cb) => {
+    const resolve = G.cfResolver(sh); if (!resolve) return null;
+    const out = new Map();
+    for (let r = ra; r <= rb; r++) for (let c = ca; c <= cb; c++) { const x = sh.get(r, c), res = resolve(r, c, x ? x.v : null); if (res) out.set(r * MAX_COLS + c, res); }
+    return out.size ? out : null;
+  };
+  const mergedCache = new Map();
+  const withStyle = (id, ov) => {
+    const key = id + "|" + (ov.fl || "") + (ov.c || "") + (ov.b ? "b" : "") + (ov.i ? "i" : "") + (ov.u ? "u" : "") + (ov.st ? "s" : "");
+    let st = mergedCache.get(key);
+    if (!st) { if (mergedCache.size > 400) mergedCache.clear(); const base = G.wb.style(id); st = { ...base }; for (const k of ["fl", "c", "b", "i", "u", "st"]) if (ov[k] !== undefined) st[k] = ov[k]; mergedCache.set(key, st); }
+    return st;
+  };
+  // the fill a result gives a cell
+  G.cfFill = res => res && (res.fill || (res.style && res.style.fl)) || null;
+  // data bar and icon, drawn inside the box (x, y, x2, y2) on any context
+  G.cfDecorate = (ctx, res, bx) => {
+    const w = bx.x2 - bx.x, h = bx.y2 - bx.y;
+    if (res.bar && w > 8 && h > 8) {
+      const len = (w - 4) * res.bar.frac, g = ctx.createLinearGradient(bx.x + 2, 0, bx.x + 2 + len, 0);
+      if (res.bar.gradient) { g.addColorStop(0, res.bar.color); g.addColorStop(1, res.bar.color + "55"); ctx.fillStyle = g; } else ctx.fillStyle = res.bar.color;
+      ctx.fillRect(bx.x + 2, bx.y + 3, len, h - 6);
+    }
+    if (res.icon && w > 16 && h > 10) { const sz = Math.min(14, h - 4); G.cfIcon(ctx, res.icon, bx.x + 4 + sz / 2, bx.y + h / 2, sz); }
+  };
+  const ICON_COLORS = { 3: ["#e5484d", "#ffb224", "#30a46c"], 4: ["#e5484d", "#f76808", "#ffb224", "#30a46c"], 5: ["#e5484d", "#f76808", "#ffb224", "#8bc34a", "#30a46c"] };
+  G.cfIcon = (ctx, icon, cx, cy, size) => {
+    const n = icon.count, i = icon.index, col = ICON_COLORS[n][i], r = size / 2;
+    ctx.save(); ctx.fillStyle = col; ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.5, size / 7); ctx.lineCap = "round"; ctx.lineJoin = "round";
+    if (icon.set.endsWith("arrows")) {
+      const angle = n === 3 ? [90, 0, -90][i] : n === 4 ? [90, 45, -45, -90][i] : [90, 45, 0, -45, -90][i];
+      ctx.translate(cx, cy); ctx.rotate(angle * Math.PI / 180);
+      ctx.beginPath(); ctx.moveTo(r, 0); ctx.lineTo(0, -r * 0.9); ctx.lineTo(0, -r * 0.35); ctx.lineTo(-r, -r * 0.35); ctx.lineTo(-r, r * 0.35); ctx.lineTo(0, r * 0.35); ctx.lineTo(0, r * 0.9); ctx.closePath(); ctx.fill();
+    } else if (icon.set.endsWith("traffic")) { ctx.beginPath(); ctx.arc(cx, cy, r * 0.85, 0, Math.PI * 2); ctx.fill(); }
+    else if (icon.set.endsWith("symbols")) {
+      ctx.beginPath(); ctx.arc(cx, cy, r * 0.9, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = "#fff"; ctx.beginPath();
+      if (i === 2) { ctx.moveTo(cx - r * 0.4, cy); ctx.lineTo(cx - r * 0.1, cy + r * 0.35); ctx.lineTo(cx + r * 0.45, cy - r * 0.4); }
+      else if (i === 0) { ctx.moveTo(cx - r * 0.35, cy - r * 0.35); ctx.lineTo(cx + r * 0.35, cy + r * 0.35); ctx.moveTo(cx + r * 0.35, cy - r * 0.35); ctx.lineTo(cx - r * 0.35, cy + r * 0.35); }
+      else { ctx.moveTo(cx, cy - r * 0.45); ctx.lineTo(cx, cy + r * 0.1); ctx.moveTo(cx, cy + r * 0.4); ctx.lineTo(cx, cy + r * 0.42); }
+      ctx.stroke();
+    } else {                                                  // rating: bars, as many filled as the level
+      const bars = 4, bw = size / 6;
+      for (let k = 0; k < bars; k++) { ctx.fillStyle = k < i ? "#556" : "rgba(128,128,128,0.35)"; const hh = size * (0.35 + 0.2 * k); ctx.fillRect(cx - size / 2 + k * (bw + 1), cy + size / 2 - hh, bw, hh); }
+    }
+    ctx.restore();
+  };
 
   // ------------------------------------------------------------------ drawing
   function draw() {
@@ -243,6 +308,7 @@
     if ((vr2 - vr1 + 1) * (vc2 - vc1 + 1) <= sh.cells.size) { for (let r = vr1; r <= vr2; r++) for (let c = vc1; c <= vc2; c++) { const cell = sh.get(r, c); if (cell) take(r, c, cell); } }
     else for (const [k, cell] of sh.cells) { const r = Math.floor(k / MAX_COLS), c = k % MAX_COLS; if (r >= vr1 && r <= vr2 && c >= vc1 && c <= vc2) take(r, c, cell); }
 
+    const cfm = G.cfBlock(sh, ra, rb, ca, cb); curCf = cfm;
     // fills: whole columns and rows first, then each cell's own (a cell with another style covers them)
     const band = (x, y, w, h, color) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
     for (let c = ca; c <= cb; c++) { const id = sh.colStyles.get(c); if (id) { const fl = wb.style(id).fl; if (fl) band(colX(c), HEAD_H, colRight(c) - colX(c), viewH, fl); } }
@@ -257,12 +323,14 @@
       const b = boxOf(m.r1, m.c1), top = sh.get(m.r1, m.c1), fl = fillOf(sh, m.r1, m.c1, top);
       band(b.x, b.y, b.x2 - b.x, b.y2 - b.y, colors.bg); if (fl) band(b.x, b.y, b.x2 - b.x, b.y2 - b.y, fl);
     }
+    if (cfm) for (const [key, res] of cfm) { const fl = G.cfFill(res); if (!fl) continue; const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS; if (!sh.mergeAt(r, c)) band(colX(c), rowY(r), colRight(c) - colX(c), rowBottom(r) - rowY(r), fl); }
     // the selection, with the active cell left as it is
     const sx1 = colX(sel.c1), sy1 = rowY(sel.r1), sx2 = colRight(sel.c2), sy2 = rowBottom(sel.r2);
     ctx.fillStyle = colors.accentSoft; ctx.fillRect(sx1, sy1, sx2 - sx1, sy2 - sy1);
     const ab = boxOf(anchor.r, anchor.c);
     { ctx.fillStyle = colors.bg; ctx.fillRect(ab.x, ab.y, ab.x2 - ab.x, ab.y2 - ab.y); const fl = fillOf(sh, anchor.r, anchor.c, sh.get(anchor.r, anchor.c)); if (fl) { ctx.fillStyle = fl; ctx.fillRect(ab.x, ab.y, ab.x2 - ab.x, ab.y2 - ab.y); } }
 
+    if (cfm) for (const [key, res] of cfm) { if (!res.bar && !res.icon) continue; const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS; G.cfDecorate(ctx, res, boxOf(r, c)); }
     // borders
     const sides = (bd, x, y, x2, y2) => {
       for (const side of ["t", "r", "b", "l"]) {
@@ -288,7 +356,7 @@
 
     // text
     ctx.textBaseline = "middle";
-    for (let i = 0; i < list.length; i += 3) { const r = list[i], c = list[i + 1]; if (r >= ra && r <= rb && c >= ca && c <= cb) drawCell(sh, r, c, list[i + 2], cb, null); }
+    for (let i = 0; i < list.length; i += 3) { const r = list[i], c = list[i + 1]; if (r >= ra && r <= rb && c >= ca && c <= cb) { const res = cfm && cfm.get(r * MAX_COLS + c); if (res && res.hideValue) continue; drawCell(sh, r, c, list[i + 2], cb, null, undefined, res && res.style); } }
     for (const m of mv) { const top = sh.get(m.r1, m.c1); if (top) drawCell(sh, m.r1, m.c1, top, cb, boxOf(m.r1, m.c1)); }
 
     // the references of the formula being edited, each in its own colour
@@ -321,10 +389,10 @@
   }
 
   // target (optional): { ctx, colors } to paint somewhere else than the screen (printing); with it, box is always given and spill is on
-  function drawCell(sh, r, c, cell, lastCol, box, target) {
+  function drawCell(sh, r, c, cell, lastCol, box, target, ov) {
     const ctx = target ? target.ctx : screenCtx, colors = target ? target.colors : screenColors();
     if (cell.v === undefined && cell.f == null) return;
-    const st = G.wb.style(cell.s), x = box ? box.x : colX(c), y = box ? box.y : rowY(r), w = (box ? box.x2 : colRight(c)) - x, h = (box ? box.y2 : rowBottom(r)) - y;
+    const st = ov && Object.keys(ov).length ? withStyle(cell.s || 0, ov) : G.wb.style(cell.s), x = box ? box.x : colX(c), y = box ? box.y : rowY(r), w = (box ? box.x2 : colRight(c)) - x, h = (box ? box.y2 : rowBottom(r)) - y;
     const shown = shownText(cell, st);
     let text = shown.text;
     if (text === "") return;

@@ -37,8 +37,13 @@
   const FONTS = { arial: "Arial", verdana: "Verdana", georgia: "Georgia", times: "Times New Roman", courier: "Courier New", mono: "Consolas", poppins: "Poppins", inter: "Calibri" };
   const BORDER = { 1: "thin", 2: "medium", 3: "thick", 4: "dashed", 5: "dotted" };
 
+  // differential formats for conditional formatting
+  function dxfXml(list) {
+    if (!list.length) return '<dxfs count="0"/>';
+    return `<dxfs count="${list.length}">` + list.map(d => `<dxf>${d.b || d.i || d.u || d.st || d.c ? `<font>${d.b ? "<b/>" : ""}${d.i ? "<i/>" : ""}${d.st ? "<strike/>" : ""}${d.u ? "<u/>" : ""}${d.c ? `<color rgb="${rgbOf(d.c)}"/>` : ""}</font>` : ""}${d.fl ? `<fill><patternFill patternType="solid"><fgColor rgb="${rgbOf(d.fl)}"/><bgColor rgb="${rgbOf(d.fl)}"/></patternFill></fill>` : ""}</dxf>`).join("") + "</dxfs>";
+  }
   // ------------------------------------------------------------------ styles.xml (xf i is style i of the workbook's table)
-  function stylesXml(styles) {
+  function stylesXml(styles, dxfs) {
     const fmts = [], fmtId = new Map(), fonts = ['<font><sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/><scheme val="minor"/></font>'], fontId = new Map(), fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'], fillId = new Map(), borders = ["<border><left/><right/><top/><bottom/><diagonal/></border>"], borderId = new Map();
     const intern = (list, map, xml) => { let id = map.get(xml); if (id === undefined) { id = list.length; list.push(xml); map.set(xml, id); } return id; };
     const xfs = styles.map((st, i) => {
@@ -63,7 +68,7 @@
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
       (fmts.length ? `<numFmts count="${fmts.length}">${fmts.map((c, i) => `<numFmt numFmtId="${164 + i}" formatCode="${escA(c)}"/>`).join("")}</numFmts>` : "") +
       `<fonts count="${fonts.length}">${fonts.join("")}</fonts><fills count="${fills.length}">${fills.join("")}</fills><borders count="${borders.length}">${borders.join("")}</borders>` +
-      `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="0"/><tableStyles count="0" defaultTableStyle="TableStyleMedium9" defaultPivotStyle="PivotStyleLight16"/></styleSheet>`;
+      `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>${dxfXml(dxfs || [])}<tableStyles count="0" defaultTableStyle="TableStyleMedium9" defaultPivotStyle="PivotStyleLight16"/></styleSheet>`;
   }
 
   // ------------------------------------------------------------------ page setup
@@ -167,6 +172,37 @@
     }
     const merges = sh.merges || [];
     if (merges.length) out += `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${ref(m[0], m[1])}:${ref(m[2], m[3])}"/>`).join("")}</mergeCells>`;
+    if ((sh.condFormats || []).length) {
+      const OPX = { gt: "greaterThan", lt: "lessThan", gte: "greaterThanOrEqual", lte: "lessThanOrEqual", equal: "equal", notEqual: "notEqual", between: "between", notBetween: "notBetween" };
+      const ICONX = { "3arrows": "3Arrows", "3traffic": "3TrafficLights1", "3symbols": "3Symbols", "4arrows": "4Arrows", "4traffic": "4TrafficLights", "5arrows": "5Arrows", "5rating": "5Rating" };
+      const argb = c => "FF" + c.replace("#", "").toUpperCase();
+      const cfvo = p => p.type === "min" || p.type === "max" ? `<cfvo type="${p.type}"/>` : `<cfvo type="${p.type}" val="${p.val}"/>`;
+      const lit = v => typeof v === "number" ? String(v) : String(v).startsWith("=") ? String(v).slice(1) : '"' + String(v).replace(/"/g, '""') + '"';
+      let priority = 1; const blocks = [];
+      for (const r of sh.condFormats) {
+        const sq = r.ranges.map(g => g.r1 === g.r2 && g.c1 === g.c2 ? ref(g.r1, g.c1) : `${ref(g.r1, g.c1)}:${ref(g.r2, g.c2)}`).join(" "), tl = ref(r.ranges[0].r1, r.ranges[0].c1);
+        const dx = r.style && Object.keys(r.style).length ? ` dxfId="${opts.dxfId(r.style)}"` : "", common = `priority="${priority++}"${r.stop ? ' stopIfTrue="1"' : ""}`;
+        let rule;
+        switch (r.type) {
+          case "cell": rule = `<cfRule type="cellIs"${dx} ${common} operator="${OPX[r.op]}"><formula>${esc(lit(r.v1))}</formula>${r.v2 !== undefined ? `<formula>${esc(lit(r.v2))}</formula>` : ""}</cfRule>`; break;
+          case "text": { const T = { contains: ["containsText", t => `NOT(ISERROR(SEARCH("${t}",${tl})))`], notContains: ["notContainsText", t => `ISERROR(SEARCH("${t}",${tl}))`], begins: ["beginsWith", t => `LEFT(${tl},LEN("${t}"))="${t}"`], ends: ["endsWith", t => `RIGHT(${tl},LEN("${t}"))="${t}"`] }[r.op], tx = r.text.replace(/"/g, '""'); rule = `<cfRule type="${T[0]}"${dx} ${common} operator="${T[0]}" text="${escA(r.text)}"><formula>${esc(T[1](tx))}</formula></cfRule>`; break; }
+          case "blank": rule = `<cfRule type="containsBlanks"${dx} ${common}><formula>LEN(TRIM(${tl}))=0</formula></cfRule>`; break;
+          case "notBlank": rule = `<cfRule type="notContainsBlanks"${dx} ${common}><formula>LEN(TRIM(${tl}))&gt;0</formula></cfRule>`; break;
+          case "error": rule = `<cfRule type="containsErrors"${dx} ${common}><formula>ISERROR(${tl})</formula></cfRule>`; break;
+          case "noError": rule = `<cfRule type="notContainsErrors"${dx} ${common}><formula>NOT(ISERROR(${tl}))</formula></cfRule>`; break;
+          case "top": case "bottom": rule = `<cfRule type="top10"${dx} ${common}${r.percent ? ' percent="1"' : ""}${r.type === "bottom" ? ' bottom="1"' : ""} rank="${r.n}"/>`; break;
+          case "average": rule = `<cfRule type="aboveAverage"${dx} ${common}${r.op.startsWith("below") ? ' aboveAverage="0"' : ""}${r.op.endsWith("Eq") ? ' equalAverage="1"' : ""}/>`; break;
+          case "duplicate": rule = `<cfRule type="duplicateValues"${dx} ${common}/>`; break;
+          case "unique": rule = `<cfRule type="uniqueValues"${dx} ${common}/>`; break;
+          case "formula": rule = `<cfRule type="expression"${dx} ${common}><formula>${esc(r.f)}</formula></cfRule>`; break;
+          case "scale": rule = `<cfRule type="colorScale" ${common}><colorScale>${r.points.map(cfvo).join("")}${r.points.map(p => `<color rgb="${argb(p.color)}"/>`).join("")}</colorScale></cfRule>`; break;
+          case "bar": rule = `<cfRule type="dataBar" ${common}><dataBar>${(r.points || [{ type: "min" }, { type: "max" }]).map(cfvo).join("")}<color rgb="${argb(r.color)}"/></dataBar></cfRule>`; break;
+          case "icons": rule = `<cfRule type="iconSet" ${common}><iconSet iconSet="${ICONX[r.set]}"${r.reverse ? ' reverse="1"' : ""}${r.hideValue ? ' showValue="0"' : ""}>${[{ type: "percent", val: 0 }, ...r.points].map(cfvo).join("")}</iconSet></cfRule>`; break;
+        }
+        if (rule) blocks.push(`<conditionalFormatting sqref="${sq}">${rule}</conditionalFormatting>`);
+      }
+      out += blocks.join("");
+    }
     if ((sh.validations || []).length) {
       const OPX = { between: "between", notBetween: "notBetween", equal: "equal", notEqual: "notEqual", gt: "greaterThan", lt: "lessThan", gte: "greaterThanOrEqual", lte: "lessThanOrEqual" };
       const rules = sh.validations.slice(0, 500).map(v => {
@@ -275,6 +311,7 @@
     const names = sheets.map(s => cleanName(s.name, taken));
     const strings = { map: new Map(), list: [], count: 0 }, styles = [{}].concat((doc.styles || []).slice(1));
     const overrides = [], types = new Set(), sheetRels = [];
+    const dxfList = [], dxfMap = new Map(), sheetOpts = { ...options, dxfId: st => { const key = JSON.stringify(st); let id = dxfMap.get(key); if (id === undefined) { id = dxfList.length; dxfList.push(st); dxfMap.set(key, id); } return id; } };
     let imageN = 0, chartN = 0, drawingN = 0;
     const getRangeFor = home => rg => { const sh = sheets.find((s, i) => names[i] === (rg.sheet || home)) || sheets.find(s => s.name === (rg.sheet || home)); const out = []; for (let r = rg.r1; r <= rg.r2; r++) { const row = []; for (let c = rg.c1; c <= rg.c2; c++) { const x = sh && sh.cells && sh.cells[ref(r, c)]; row.push(x && x.v !== undefined ? x.v : null); } out.push(row); } return out; };
 
@@ -311,11 +348,11 @@
         zip.file(`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/drawing" Target="../drawings/drawing${drawingN}.xml"/></Relationships>`);
       }
       void rels; void parts; void sheetRels;
-      zip.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(sh, i, strings, options, hasDrawing, i === 0));
+      zip.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(sh, i, strings, sheetOpts, hasDrawing, i === 0));
       overrides.push([`/xl/worksheets/sheet${i + 1}.xml`, "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"]);
     }
     zip.file("xl/sharedStrings.xml", sharedStringsXml(strings));
-    zip.file("xl/styles.xml", stylesXml(styles));
+    zip.file("xl/styles.xml", stylesXml(styles, dxfList));
     zip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook ${NS}><bookViews><workbookView xWindow="0" yWindow="0" windowWidth="28800" windowHeight="16000"/></bookViews><sheets>${names.map((n, i) => `<sheet name="${escA(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets>${printNames(sheets, names)}<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`);
     zip.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${names.map((n, i) => `<Relationship Id="rId${i + 1}" Type="${REL}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${names.length + 1}" Type="${REL}/styles" Target="styles.xml"/><Relationship Id="rId${names.length + 2}" Type="${REL}/sharedStrings" Target="sharedStrings.xml"/></Relationships>`);
     zip.file("_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="${REL}/extended-properties" Target="docProps/app.xml"/></Relationships>`);
