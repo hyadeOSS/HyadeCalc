@@ -8,7 +8,7 @@ let failed = 0;
 const check = (name, ok, extra) => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${extra !== undefined ? "  (" + extra + ")" : ""}`); if (!ok) failed++; };
 (async () => {
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ viewport: { width: 1600, height: 780 } });
+  const ctx = await browser.newContext({ viewport: { width: 1480, height: 780 } });
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -47,7 +47,7 @@ const check = (name, ok, extra) => { console.log(`${ok ? "PASS" : "FAIL"}  ${nam
   check("hovering a bar shows its value", await page.locator(".obj-tip").count() === 1 && /Q1|Q2|Q3|Total/.test(await page.locator(".obj-tip").textContent()), await page.locator(".obj-tip").textContent());
   // moving
   const box0 = await page.locator(".obj.chart").boundingBox();
-  await page.mouse.move(box0.x + 100, box0.y + 20); await page.mouse.down(); await page.mouse.move(box0.x + 100, box0.y + 160, { steps: 5 }); await page.mouse.up();
+  await page.mouse.move(box0.x + 100, box0.y + 20); await page.mouse.down(); await page.mouse.move(box0.x + 100, box0.y + 160, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(250);
   o = await objs(); const box1 = await page.locator(".obj.chart").boundingBox();
   check("dragging moves the chart", Math.abs(box1.y - box0.y - 140) < 6 && Math.abs(box1.x - box0.x) < 4, `${box1.y - box0.y}`);
   check("by re-anchoring it to a cell", o[0].r > 0 || o[0].dy > 4, `r=${o[0].r} dy=${o[0].dy}`);
@@ -56,10 +56,11 @@ const check = (name, ok, extra) => { console.log(`${ok ? "PASS" : "FAIL"}  ${nam
   await press("Control+y"); await page.waitForTimeout(200);
   // resizing
   const hb = await page.locator(".obj.chart .h.se").boundingBox(), hx = hb.x + hb.width / 2, hy = hb.y + hb.height / 2;
-  await page.mouse.move(hx, hy); await page.mouse.down(); await page.mouse.move(hx + 80, hy + 40, { steps: 4 }); await page.mouse.up();
+  await page.mouse.move(hx, hy); await page.mouse.down(); await page.mouse.move(hx + 80, hy + 40, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(250);
   o = await objs(); check("the corner handle resizes", o[0].w === 460 + 80 && o[0].h === 300 + 40, `${o[0].w}x${o[0].h}`);
   // scrolling carries it along
-  const yBefore = (await page.locator(".obj.chart").boundingBox()).y;
+  await page.evaluate(() => { const s = document.getElementById("grid-scroll"); s.scrollLeft = 0; s.scrollTop = 0; }); await page.waitForSelector(".obj.chart", { state: "visible" }); await page.waitForTimeout(400);
+  const yBefore = (await page.locator(".obj.chart").first().boundingBox()).y;
   await page.evaluate(() => { document.getElementById("grid-scroll").scrollTop = 60; }); await page.waitForTimeout(150);
   check("it scrolls with the sheet", Math.abs((await page.locator(".obj.chart").boundingBox()).y - (yBefore - 60)) < 3);
   await page.evaluate(() => { document.getElementById("grid-scroll").scrollTop = 0; }); await page.waitForTimeout(100);
