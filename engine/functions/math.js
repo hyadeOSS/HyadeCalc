@@ -67,6 +67,28 @@
     return sum;
   } });
 
+  // SUBTOTAL(function, ranges...): 1-11 skip rows hidden by a filter, 101-111 also skip rows hidden by hand
+  E.define("SUBTOTAL", { min: 2, max: 255, volatile: true, fn: (a, ctx) => {
+    const f0 = E.scalar ? E.scalar(a[0], ctx) : a[0], fnum = toNum(f0); if (isErr(fnum)) return fnum;
+    const code = Math.trunc(fnum), base = code % 100, manual = code >= 101;
+    if (!(code >= 1 && code <= 11) && !(code >= 101 && code <= 111)) return ERR.VALUE;
+    const nums = []; let counta = 0;
+    for (const arg of a.slice(1)) {
+      if (arg instanceof RangeVal) {
+        let bad = null;
+        ctx.env.forEachCell(arg.sheet, arg.r1, arg.c1, arg.r2, arg.c2, (r, c, v) => { if (ctx.env.rowHidden && ctx.env.rowHidden(arg.sheet, r, manual)) return; if (isErr(v)) { bad = bad || v; return; } counta++; if (typeof v === "number") nums.push(v); });
+        if (bad) return bad;
+      } else { const v = E.scalar ? E.scalar(arg, ctx) : arg; if (isErr(v)) return v; if (v !== null && v !== undefined && v !== MISSING) { counta++; const n = typeof v === "number" ? v : null; if (n !== null) nums.push(n); } }
+    }
+    const sum = nums.reduce((x, y) => x + y, 0), n = nums.length, mean = n ? sum / n : 0, ss = nums.reduce((x, y) => x + (y - mean) * (y - mean), 0);
+    switch (base) {
+      case 1: return n ? sum / n : ERR.DIV0; case 2: return n; case 3: return counta; case 4: return n ? Math.max(...nums) : 0; case 5: return n ? Math.min(...nums) : 0;
+      case 6: return n ? nums.reduce((x, y) => x * y, 1) : 0; case 7: return n > 1 ? Math.sqrt(ss / (n - 1)) : ERR.DIV0; case 8: return n ? Math.sqrt(ss / n) : ERR.DIV0;
+      case 9: return sum; case 10: return n > 1 ? ss / (n - 1) : ERR.DIV0; case 11: return n ? ss / n : ERR.DIV0;
+    }
+    return ERR.VALUE;
+  } });
+
   E.define("RAND", { min: 0, max: 0, volatile: true, fn: (a, ctx) => ctx.env.random() });
   S("RANDBETWEEN", { min: 2, max: 2, volatile: true, fn: (lo, hi, ctx) => { lo = Math.ceil(toNum(lo)); hi = Math.floor(toNum(hi)); if (num(lo, hi)) return num(lo, hi); return lo > hi ? ERR.NUM : lo + Math.floor(ctx.env.random() * (hi - lo + 1)); } });
   if (typeof module === "object" && module.exports) module.exports = E;

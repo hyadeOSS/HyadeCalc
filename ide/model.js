@@ -231,8 +231,19 @@
     return has(r, c) || r1 !== r2 || c1 !== c2 ? { r1, c1, r2, c2 } : { r1: r, c1: c, r2: r, c2: c };
   }
 
+  // A table: a styled block with a header row (and maybe a totals row); formulas can refer to it by name
+  const TABLE_STYLES = ["blue", "green", "orange", "gray", "none"];
+  const TABLE_NAME = /^[A-Za-z_\\][A-Za-z0-9_.]{0,59}$/;
+  function cleanTable(t) {
+    if (!t || typeof t !== "object" || typeof t.name !== "string" || !TABLE_NAME.test(t.name)) return null;
+    const g = t.range; if (!g || ![g.r1, g.c1, g.r2, g.c2].every(Number.isInteger) || g.r1 < 0 || g.c1 < 0 || g.r2 < g.r1 || g.c2 < g.c1 || g.r2 >= MAX_ROWS || g.c2 >= MAX_COLS) return null;
+    const out = { id: String(t.id || t.name), name: t.name, range: { r1: g.r1, c1: g.c1, r2: g.r2, c2: g.c2 }, header: t.header !== false, total: t.total === true, style: TABLE_STYLES.includes(t.style) ? t.style : "blue", banded: t.banded !== false };
+    if (out.range.r2 - out.range.r1 < (out.header ? 1 : 0) + (out.total ? 1 : 0)) { out.total = false; if (out.range.r2 - out.range.r1 < (out.header ? 1 : 0)) return null; }
+    return out;
+  }
+
   class Sheet {
-    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; this.objects = []; this.page = null; this.filter = null; this.validations = []; this.condFormats = []; }
+    constructor(name) { this.name = name; this.cells = new Map(); this.rows = new Axis(20, MAX_ROWS); this.cols = new Axis(88, MAX_COLS); this.colStyles = new Map(); this.rowStyles = new Map(); this.merges = []; this.freeze = { rows: 0, cols: 0 }; this.objects = []; this.page = null; this.filter = null; this.validations = []; this.condFormats = []; this.pivots = []; this.tables = []; }
     get(r, c) { return this.cells.get(key(r, c)) || null; }
     // a cell exists while it holds a value, a formula or a style
     set(r, c, cell) { if (cell == null || (cell.v == null && cell.f == null && !cell.s)) this.cells.delete(key(r, c)); else this.cells.set(key(r, c), cell); }
@@ -267,6 +278,8 @@
       if (this.filter) o.filter = this.filter;
       if (this.validations.length) o.validations = this.validations;
       if (this.condFormats.length) o.condFormats = this.condFormats;
+      if (this.pivots.length) o.pivots = this.pivots;
+      if (this.tables.length) o.tables = this.tables;
       return o;
     }
     static fromJSON(o) {
@@ -285,6 +298,9 @@
       const V = (typeof globalThis !== "undefined" && globalThis.HyadeCalcValidation) || null;
       const CF = (typeof globalThis !== "undefined" && globalThis.HyadeCalcCondFmt) || null;
       if (CF && Array.isArray(o.condFormats)) o.condFormats.slice(0, 500).forEach((x, i) => { const c = CF.clean({ ...x, id: x.id || "cf" + (i + 1) }, MAX_ROWS, MAX_COLS); if (c) sheet.condFormats.push(c); });
+      const PV = (typeof globalThis !== "undefined" && globalThis.HyadeCalcPivot) || null;
+      if (PV && Array.isArray(o.pivots)) o.pivots.slice(0, 100).forEach((x, i) => { const c = PV.clean({ ...x, id: x.id || "p" + (i + 1) }, MAX_ROWS, MAX_COLS); if (c) sheet.pivots.push(c); });
+      if (Array.isArray(o.tables)) for (const x of o.tables.slice(0, 200)) { const c = cleanTable(x); if (c) sheet.tables.push(c); }
       if (V && Array.isArray(o.validations)) for (const v of o.validations.slice(0, 500)) { const c = V.clean(v, MAX_ROWS, MAX_COLS); if (c) sheet.validations.push(c); }
       return sheet;
     }
@@ -294,7 +310,7 @@
   // A group is one user action: { cells: [{ sheet, r, c, before, after }], sizes: [{ sheet, axis, index, before, after }] }.
   class History {
     constructor(limit) { this.limit = limit || 500; this.undoStack = []; this.redoStack = []; }
-    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length) && !(group.merges && group.merges.length) && !(group.freezes && group.freezes.length) && !(group.objects && group.objects.length) && !group.struct && !(group.hides && group.hides.length) && !(group.filters && group.filters.length) && !(group.validations && group.validations.length) && !(group.condFormats && group.condFormats.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
+    push(group) { if (!group || (!(group.cells && group.cells.length) && !(group.sizes && group.sizes.length) && !(group.axisStyles && group.axisStyles.length) && !(group.merges && group.merges.length) && !(group.freezes && group.freezes.length) && !(group.objects && group.objects.length) && !group.struct && !(group.hides && group.hides.length) && !(group.filters && group.filters.length) && !(group.validations && group.validations.length) && !(group.condFormats && group.condFormats.length) && !(group.pivots && group.pivots.length) && !(group.tables && group.tables.length))) return; this.undoStack.push(group); if (this.undoStack.length > this.limit) this.undoStack.shift(); this.redoStack.length = 0; }
     canUndo() { return this.undoStack.length > 0; }
     canRedo() { return this.redoStack.length > 0; }
     undo() { const g = this.undoStack.pop(); if (g) this.redoStack.push(g); return g || null; }
@@ -340,7 +356,7 @@
     }
     // Apply a user edit as one undoable action. edits: [{ r, c, cell }] on one sheet.
     edit(sheetIndex, edits, extra) {
-      const sheet = this.sheets[sheetIndex], group = { cells: [], sizes: (extra && extra.sizes) || [], axisStyles: (extra && extra.axisStyles) || [] };
+      const sheet = this.sheets[sheetIndex], group = { cells: [], sizes: (extra && extra.sizes) || [], axisStyles: (extra && extra.axisStyles) || [], pivots: (extra && extra.pivots) || [] };
       for (const { r, c, cell } of edits) {
         const before = sheet.get(r, c);
         let after = cell || null;
@@ -349,14 +365,31 @@
         group.cells.push({ sheet: sheetIndex, r, c, before: before && { ...before }, after: after && { ...after } });
         sheet.set(r, c, after && { ...after });
       }
+      this._growTables(sheetIndex, edits, group);
       this.history.push(group);
       this._recalc(group);
       return group;
+    }
+    // typing in the row right under a table (without a totals row) takes that row into the table
+    _growTables(sheetIndex, edits, group) {
+      const sheet = this.sheets[sheetIndex]; if (!sheet.tables.length) return;
+      let before = null;
+      for (const t of sheet.tables) {
+        if (t.total) continue;
+        const row = t.range.r2 + 1;
+        if (row >= MAX_ROWS) continue;
+        if (!edits.some(e => e.r === row && e.c >= t.range.c1 && e.c <= t.range.c2 && e.cell && (e.cell.v != null && e.cell.v !== "" || e.cell.f != null))) continue;
+        if (sheet.tables.some(o => o !== t && row >= o.range.r1 && row <= o.range.r2 && t.range.c2 >= o.range.c1 && t.range.c1 <= o.range.c2)) continue;
+        if (!before) before = sheet.tables.map(x => JSON.parse(JSON.stringify(x)));
+        t.range = { ...t.range, r2: row };
+      }
+      if (before) { (group.tables = group.tables || []).push({ sheet: sheetIndex, before, after: JSON.parse(JSON.stringify(sheet.tables)) }); }
     }
     // only the cells whose content changed need the formulas calculated again (not a style change)
     _recalc(group) {
       this.dataRev++;
       if (!this.engine) return;
+      if (group.tables && group.tables.length) { this.engine.rebuild(); return; }               // a table changed size: formulas that name it are read again
       const changed = group.cells.filter(ch => { const a = ch.before, b = ch.after; return !a || !b || a.f !== b.f || a.v !== b.v; });
       if (changed.length) this.engine.update(changed.map(ch => ({ sheet: ch.sheet, r: ch.r, c: ch.c })));
     }
@@ -466,6 +499,7 @@
     }
     _apply(group, undo) {
       if (group.dropped) return group;                      // a structure change whose snapshot was let go
+      let tableChanged = false;
       for (const ch of (undo ? [...group.cells].reverse() : group.cells)) this.sheets[ch.sheet].set(ch.r, ch.c, (undo ? ch.before : ch.after) && { ...(undo ? ch.before : ch.after) });
       for (const sz of group.sizes || []) this.sheets[sz.sheet][sz.axis].set(sz.index, undo ? sz.before : sz.after);
       for (const as of group.axisStyles || []) { const map = as.kind === "row" ? this.sheets[as.sheet].rowStyles : this.sheets[as.sheet].colStyles, id = undo ? as.before : as.after; if (id) map.set(as.index, id); else map.delete(as.index); }
@@ -473,11 +507,15 @@
       for (const og of group.objects || []) { this.sheets[og.sheet].objects = (undo ? og.before : og.after).map(o => ({ ...o })); this.objRev++; }
       for (const fz of group.freezes || []) this.sheets[fz.sheet].freeze = { ...(undo ? fz.before : fz.after) };
       for (const h of group.hides || []) this.sheets[h.sheet][h.axis].setHidden(h.index, undo ? h.before : h.after);
+      if ((group.hides || []).length && this.engine && this.engine.volatile && this.engine.volatile.size) this.engine.update([]);
+      for (const tg of group.tables || []) { this.sheets[tg.sheet].tables = JSON.parse(JSON.stringify(undo ? tg.before : tg.after)); this.dataRev++; tableChanged = true; }
+      for (const pg of group.pivots || []) this.sheets[pg.sheet].pivots = JSON.parse(JSON.stringify(undo ? pg.before : pg.after));
       for (const cg of group.condFormats || []) { this.sheets[cg.sheet].condFormats = JSON.parse(JSON.stringify(undo ? cg.before : cg.after)); this.dataRev++; }
       for (const vg of group.validations || []) this.sheets[vg.sheet].validations = JSON.parse(JSON.stringify(undo ? vg.before : vg.after));
       for (const fg of group.filters || []) { const sh = this.sheets[fg.sheet], d = undo ? fg.before : fg.after; sh.filter = d ? JSON.parse(JSON.stringify(d)) : null; this.applyFilter(fg.sheet); }
       if (group.struct) { const snap = undo ? group.struct.before : group.struct.after; this._restoreStruct(snap); this._structDone(); return group; }
       this._recalc(group);
+      if (tableChanged && this.engine) this.engine.rebuild();
       return group;
     }
     // ---- data validation rules of a sheet (a list of rules; the whole list is replaced and undone together)
@@ -497,6 +535,114 @@
       sheet.condFormats = JSON.parse(JSON.stringify(after)); this.dataRev++;
       this.history.push({ cells: [], sizes: [], condFormats: [{ sheet: sheetIndex, before: JSON.parse(JSON.stringify(before)), after }] });
       return true;
+    }
+    // ---- pivot tables: the definition lives on the sheet that holds the result; the result is ordinary cells
+    // def: { id, name, source:{ sheet?, r1, c1, r2, c2 }, rows:[field], cols:[field], values:[{ c, agg }], totals, out? }; at: { r, c } where the top-left goes.
+    // Returns { ok, def } or { ok:false, error: "source" | "overlap" | "values" | "space" }
+    writePivot(sheetIndex, def, at, names) {
+      const sheet = this.sheets[sheetIndex], P = (typeof globalThis !== "undefined" && globalThis.HyadeCalcPivot) || null;
+      const clean = P && P.clean(def, MAX_ROWS, MAX_COLS); if (!clean) return { ok: false, error: "values" };
+      const src = clean.source.sheet ? this.sheets.find(x => x.name.toLowerCase() === clean.source.sheet.toLowerCase()) : sheet; if (!src) return { ok: false, error: "source" };
+      const table = []; for (let r = clean.source.r1; r <= clean.source.r2; r++) { const row = []; for (let c = clean.source.c1; c <= clean.source.c2; c++) { const x = src.get(r, c); row.push(x ? (x.v === undefined ? null : x.v) : null); } if (r === clean.source.r1 || row.some(v => v !== null && v !== "")) table.push(row); }
+      const res = P.compute(table, clean, names); if (res.empty) return { ok: false, error: "values" };
+      const old = sheet.pivots.find(x => x.id === clean.id), prevOut = old && old.out, r0 = at ? at.r : (prevOut ? prevOut.r1 : 0), c0 = at ? at.c : (prevOut ? prevOut.c1 : 0);
+      if (r0 + res.rows > MAX_ROWS || c0 + res.cols > MAX_COLS) return { ok: false, error: "space" };
+      if (src === sheet && !(c0 > clean.source.c2 || c0 + res.cols - 1 < clean.source.c1 || r0 > clean.source.r2 || r0 + res.rows - 1 < clean.source.r1)) return { ok: false, error: "overlap" };
+      const head = this.styleId({ b: true, fl: "#dfe7f5", c: "#1f2a44" }), total = this.styleId({ b: true, fl: "#eef2fa" });
+      const out = { r1: r0, c1: c0, r2: r0 + res.rows - 1, c2: c0 + res.cols - 1 }, edits = [], wrote = new Set();
+      res.cells.forEach((row, i) => row.forEach((d, j) => {
+        const style = d.kind === "head" ? head : d.kind === "total" ? total : 0, v = d.v === null || d.v === undefined || d.v === "" ? null : d.v;
+        const cell = v === null && !style ? null : (v === null ? { s: style } : style ? { v, s: style } : { v });
+        edits.push({ r: r0 + i, c: c0 + j, cell }); wrote.add((r0 + i) * MAX_COLS + c0 + j);
+      }));
+      if (prevOut) for (let r = prevOut.r1; r <= prevOut.r2; r++) for (let c = prevOut.c1; c <= prevOut.c2; c++) if (!wrote.has(r * MAX_COLS + c) && sheet.get(r, c)) edits.push({ r, c, cell: null });
+      const before = sheet.pivots.map(x => JSON.parse(JSON.stringify(x))), def2 = { ...clean, out };
+      const list = old ? sheet.pivots.map(x => x.id === clean.id ? def2 : x) : [...sheet.pivots, def2];
+      sheet.pivots = JSON.parse(JSON.stringify(list));
+      this.edit(sheetIndex, edits, { pivots: [{ sheet: sheetIndex, before, after: JSON.parse(JSON.stringify(list)) }] });
+      return { ok: true, def: def2 };
+    }
+    removePivot(sheetIndex, id) {
+      const sheet = this.sheets[sheetIndex], old = sheet.pivots.find(x => x.id === id); if (!old) return false;
+      const edits = []; if (old.out) for (let r = old.out.r1; r <= old.out.r2; r++) for (let c = old.out.c1; c <= old.out.c2; c++) if (sheet.get(r, c)) edits.push({ r, c, cell: null });
+      const before = sheet.pivots.map(x => JSON.parse(JSON.stringify(x))), list = before.filter(x => x.id !== id);
+      sheet.pivots = JSON.parse(JSON.stringify(list));
+      this.edit(sheetIndex, edits, { pivots: [{ sheet: sheetIndex, before, after: list }] });
+      return true;
+    }
+    pivotAt(sheetIndex, r, c) { return this.sheets[sheetIndex].pivots.find(x => x.out && r >= x.out.r1 && r <= x.out.r2 && c >= x.out.c1 && c <= x.out.c2) || null; }
+    nextPivotId() { let n = 0; for (const sh of this.sheets) for (const p of sh.pivots) n = Math.max(n, Number(String(p.id).replace(/\D/g, "")) || 0); return "p" + (n + 1); }
+    // ---- tables
+    allTables() { const out = []; this.sheets.forEach((sh, i) => { for (const t of sh.tables) out.push({ ...t, sheetIndex: i, sheet: sh.name }); }); return out; }
+    tableAt(sheetIndex, r, c) { return this.sheets[sheetIndex].tables.find(t => r >= t.range.r1 && r <= t.range.r2 && c >= t.range.c1 && c <= t.range.c2) || null; }
+    tableNameOk(name, exceptId) { return TABLE_NAME.test(name) && !/^[A-Za-z]{1,3}\d+$/.test(name) && !this.allTables().some(t => t.id !== exceptId && t.name.toLowerCase() === String(name).toLowerCase()); }
+    nextTableName() { let n = 1; while (!this.tableNameOk("Table" + n)) n++; return "Table" + n; }
+    // def: { name, range, header, total, style, banded }. Without a header row, a row with Column1, Column2... is inserted above.
+    createTable(sheetIndex, def) {
+      const sheet = this.sheets[sheetIndex], g = { ...def.range };
+      if (sheet.tables.some(t => g.r2 >= t.range.r1 && g.r1 <= t.range.r2 && g.c2 >= t.range.c1 && g.c1 <= t.range.c2)) return { ok: false, error: "overlap" };
+      if (!this.tableNameOk(def.name)) return { ok: false, error: "name" };
+      if (def.header === false) {
+        if (!this.structure(sheetIndex, "rows", "insert", g.r1, 1)) return { ok: false, error: "space" };
+        const heads = []; for (let c = g.c1; c <= g.c2; c++) heads.push({ r: g.r1, c, cell: { v: "Column" + (c - g.c1 + 1) } });
+        this.edit(sheetIndex, heads); g.r2 += 1;
+      } else {
+        // header cells must be text and unique: make them so
+        const seen = new Set(), heads = [];
+        for (let c = g.c1; c <= g.c2; c++) {
+          const x = sheet.get(g.r1, c); let name = x && x.v != null && x.v !== "" ? String(x.v) : "Column" + (c - g.c1 + 1); const base = name; let k = 2;
+          while (seen.has(name.toLowerCase())) name = base + k++; seen.add(name.toLowerCase());
+          if (!x || x.f != null || x.v !== name) { const cell = { ...(x || {}), v: name }; delete cell.f; delete cell.fn; heads.push({ r: g.r1, c, cell }); }
+        }
+        if (heads.length) this.edit(sheetIndex, heads);
+      }
+      const table = cleanTable({ id: this.nextTableId(), name: def.name, range: g, header: true, total: false, style: def.style, banded: def.banded });
+      if (!table) return { ok: false, error: "range" };
+      this._setTables(sheetIndex, [...sheet.tables, table]);
+      return { ok: true, table };
+    }
+    nextTableId() { let n = 0; for (const t of this.allTables()) n = Math.max(n, Number(String(t.id).replace(/\D/g, "")) || 0); return "t" + (n + 1); }
+    // change name, style, banding or the totals row of a table
+    updateTable(sheetIndex, id, patch) {
+      const sheet = this.sheets[sheetIndex], t = sheet.tables.find(x => x.id === id); if (!t) return false;
+      if (patch.name !== undefined && patch.name !== t.name) { if (!this.tableNameOk(patch.name, id)) return false; this._renameInFormulas(t.name, patch.name); }
+      const next = { ...t, ...("name" in patch ? { name: patch.name } : {}), ...("style" in patch ? { style: patch.style } : {}), ...("banded" in patch ? { banded: patch.banded } : {}) };
+      const list = sheet.tables.map(x => x.id === id ? next : x);
+      if (patch.total !== undefined && patch.total !== !!t.total) {
+        this._setTables(sheetIndex, list);
+        return patch.total ? this._addTotalRow(sheetIndex, id) : this._removeTotalRow(sheetIndex, id);
+      }
+      this._setTables(sheetIndex, list); return true;
+    }
+    _addTotalRow(sheetIndex, id) {
+      const sheet = this.sheets[sheetIndex], t = sheet.tables.find(x => x.id === id), row = t.range.r2 + 1;
+      if (!this.structure(sheetIndex, "rows", "insert", row, 1)) return false;
+      const edits = [{ r: row, c: t.range.c1, cell: { v: "Total" } }];
+      for (let c = t.range.c1 + 1; c <= t.range.c2; c++) { let numeric = false; for (let r = t.range.r1 + 1; r <= t.range.r2 && !numeric; r++) { const x = sheet.get(r, c); if (x && typeof x.v === "number") numeric = true; } if (numeric) edits.push({ r: row, c, cell: { f: `SUBTOTAL(109,${this.allTables().find(x => x.id === id).name}[${this._colName(sheetIndex, t, c)}])` } }); }
+      this.edit(sheetIndex, edits);
+      const next = sheet.tables.map(x => x.id === id ? { ...x, range: { ...x.range, r2: row }, total: true } : x); this._setTables(sheetIndex, next); return true;
+    }
+    _removeTotalRow(sheetIndex, id) {
+      const sheet = this.sheets[sheetIndex], t = sheet.tables.find(x => x.id === id); if (!t.total) return true;
+      const row = t.range.r2, next = sheet.tables.map(x => x.id === id ? { ...x, range: { ...x.range, r2: row - 1 }, total: false } : x);
+      this._setTables(sheetIndex, next); this.structure(sheetIndex, "rows", "delete", row, 1); return true;
+    }
+    _colName(sheetIndex, t, c) { const x = this.sheets[sheetIndex].get(t.range.r1, c); return x && x.v != null ? String(x.v) : "Column" + (c - t.range.c1 + 1); }
+    // "Convert to range": the table definition goes, the cells stay
+    removeTable(sheetIndex, id) { const sheet = this.sheets[sheetIndex]; if (!sheet.tables.some(t => t.id === id)) return false; this._setTables(sheetIndex, sheet.tables.filter(t => t.id !== id)); return true; }
+    _setTables(sheetIndex, list) {
+      const sheet = this.sheets[sheetIndex], before = sheet.tables.map(x => JSON.parse(JSON.stringify(x))), after = list.map(x => JSON.parse(JSON.stringify(x)));
+      sheet.tables = JSON.parse(JSON.stringify(after)); this.dataRev++;
+      this.history.push({ cells: [], sizes: [], tables: [{ sheet: sheetIndex, before, after }] });
+      if (this.engine) this.engine.rebuild();
+    }
+    // when a table is renamed, formulas that name it follow
+    _renameInFormulas(from, to) {
+      const R = (typeof globalThis !== "undefined" && globalThis.HyadeCalcEngine) || null; if (!R || !R.lex) return;
+      const edits = [];
+      this.sheets.forEach((sh, i) => { for (const [k, cell] of sh.cells) { if (cell.f == null || !cell.f.includes(from)) continue; let toks; try { toks = R.lex(String(cell.f)); } catch (e) { continue; } let out = "", pos = 0, changed = false; for (const t of toks) { if (t.type === "end") break; out += cell.f.slice(pos, t.pos); let piece = cell.f.slice(t.pos, t.end); if ((t.type === "structref" && piece.slice(0, piece.indexOf("[")).toLowerCase() === from.toLowerCase()) || (t.type === "name" && piece.toLowerCase() === from.toLowerCase())) { piece = to + piece.slice(from.length); changed = true; } out += piece; pos = t.end; } if (changed) edits.push({ sheet: i, r: Math.floor(k / MAX_COLS), c: k % MAX_COLS, f: out + cell.f.slice(pos) }); } });
+      const by = new Map(); for (const e of edits) { if (!by.has(e.sheet)) by.set(e.sheet, []); by.get(e.sheet).push({ r: e.r, c: e.c, cell: { ...this.sheets[e.sheet].get(e.r, e.c), f: e.f } }); }
+      for (const [si, list] of by) this.edit(si, list.map(x => { const c = { ...x.cell }; delete c.fn; return { ...x, cell: c }; }));
     }
     // ---- sorting: rows of a block are rearranged by one or more columns. keys: [{ c, desc }]. Formulas move with their row.
     // Returns { ok, error } where error is "merged" | "nothing" | "keys".
@@ -535,11 +681,11 @@
     applyFilter(sheetIndex) {
       const sheet = this.sheets[sheetIndex], f = sheet.filter, fil = sheet.rows.fil;
       fil.clear(); sheet.rows._dirty = true;
-      if (!f) return 0;
-      const active = Object.entries(f.cols).map(([c, v]) => [Number(c), new Set(v.show)]);
-      if (!active.length) return 0;
-      for (let r = f.r1 + 1; r <= f.r2; r++) for (const [c, show] of active) { const x = sheet.get(r, c); if (!show.has(filterKey(x ? x.v : null))) { fil.add(r); break; } }
-      sheet.rows._dirty = true; return fil.size;
+      const active = f ? Object.entries(f.cols).map(([c, v]) => [Number(c), new Set(v.show)]) : [];
+      if (active.length) for (let r = f.r1 + 1; r <= f.r2; r++) for (const [c, show] of active) { const x = sheet.get(r, c); if (!show.has(filterKey(x ? x.v : null))) { fil.add(r); break; } }
+      sheet.rows._dirty = true; this.dataRev++;
+      if (this.engine && this.engine.volatile && this.engine.volatile.size) this.engine.update([]);          // SUBTOTAL and friends look at which rows are hidden
+      return fil.size;
     }
     // the values of a column under a filter, with how many rows have each: [{ key, count }] in sort order
     filterValues(sheetIndex, c) {
@@ -572,13 +718,14 @@
       if (!hides.length) return false;
       for (const h of hides) axis.setHidden(h.index, h.after);
       this.history.push({ cells: [], sizes: [], hides });
+      if (this.engine && this.engine.volatile && this.engine.volatile.size) this.engine.update([]);
       return true;
     }
     _snapStruct(si) {
       const sh = this.sheets[si];
       return {
         sheet: si, cells: new Map(sh.cells), rows: sh.rows.snapshot(), cols: sh.cols.snapshot(), colStyles: new Map(sh.colStyles), rowStyles: new Map(sh.rowStyles),
-        merges: sh.merges.map(m => ({ ...m })), freeze: { ...sh.freeze }, page: sh.page ? JSON.parse(JSON.stringify(sh.page)) : null, filter: sh.filter ? JSON.parse(JSON.stringify(sh.filter)) : null, validations: JSON.parse(JSON.stringify(sh.validations)), condFormats: JSON.parse(JSON.stringify(sh.condFormats)),
+        merges: sh.merges.map(m => ({ ...m })), freeze: { ...sh.freeze }, page: sh.page ? JSON.parse(JSON.stringify(sh.page)) : null, filter: sh.filter ? JSON.parse(JSON.stringify(sh.filter)) : null, validations: JSON.parse(JSON.stringify(sh.validations)), condFormats: JSON.parse(JSON.stringify(sh.condFormats)), pivots: JSON.parse(JSON.stringify(sh.pivots)), tables: JSON.parse(JSON.stringify(sh.tables)),
         objects: this.sheets.map(x => x.objects.map(o => cloneObject(o))), ext: []
       };
     }
@@ -586,7 +733,7 @@
       const others = snap.ext;
       const sh = this.sheets[snap.sheet];
       sh.cells = new Map(snap.cells); sh.rows.restore(snap.rows); sh.cols.restore(snap.cols); sh.colStyles = new Map(snap.colStyles); sh.rowStyles = new Map(snap.rowStyles);
-      sh.merges = snap.merges.map(m => ({ ...m })); sh.freeze = { ...snap.freeze }; sh.page = snap.page ? JSON.parse(JSON.stringify(snap.page)) : null; sh.filter = snap.filter ? JSON.parse(JSON.stringify(snap.filter)) : null; sh.validations = JSON.parse(JSON.stringify(snap.validations || [])); sh.condFormats = JSON.parse(JSON.stringify(snap.condFormats || []));
+      sh.merges = snap.merges.map(m => ({ ...m })); sh.freeze = { ...snap.freeze }; sh.page = snap.page ? JSON.parse(JSON.stringify(snap.page)) : null; sh.filter = snap.filter ? JSON.parse(JSON.stringify(snap.filter)) : null; sh.validations = JSON.parse(JSON.stringify(snap.validations || [])); sh.condFormats = JSON.parse(JSON.stringify(snap.condFormats || [])); sh.pivots = JSON.parse(JSON.stringify(snap.pivots || [])); sh.tables = JSON.parse(JSON.stringify(snap.tables || []));
       snap.objects.forEach((list, i) => { this.sheets[i].objects = list.map(o => cloneObject(o)); }); this.objRev++;
       for (const [j, key, cell] of others) this.sheets[j].cells.set(key, cell);
     }
@@ -646,6 +793,18 @@
       // frozen panes
       const fkey = rows ? "rows" : "cols";
       if (sh.freeze[fkey]) { const f = sh.freeze[fkey]; sh.freeze[fkey] = del ? Math.max(0, f - Math.max(0, Math.min(f, end + 1) - index)) : (index < f ? f + count : f); }
+      // tables follow their cells (inserting inside one grows it, deleting its header removes it)
+      if (sh.tables.length && R && R.restructureRange) sh.tables = sh.tables.map(tb => { const nr = R.restructureRange(tb.range, axisName, kind, index, count); if (!nr) return null; const need = (tb.header ? 1 : 0) + (tb.total ? 1 : 0); if (nr.r2 - nr.r1 < need) return null; if (tb.header && axisName === "rows" && kind === "delete" && index <= tb.range.r1 && index + count > tb.range.r1) return null; return { ...tb, range: nr }; }).filter(Boolean);
+      // pivot tables: their result block and the data they read
+      this.sheets.forEach(other => {
+        if (!other.pivots.length || !R || !R.restructureRange) return;
+        other.pivots = other.pivots.map(pv => {
+          let out = pv.out, source = pv.source;
+          if (other === sh && out) out = R.restructureRange(out, axisName, kind, index, count);
+          if ((source.sheet ? source.sheet.toLowerCase() === sh.name.toLowerCase() : other === sh)) source = R.restructureRange(source, axisName, kind, index, count);
+          return out === null || source === null ? null : { ...pv, out: out || undefined, source };
+        }).filter(Boolean);
+      });
       // conditional formats follow their cells
       if (sh.condFormats.length && R && R.restructureRange) sh.condFormats = sh.condFormats.map(cf => { const ranges = cf.ranges.map(g => R.restructureRange(g, axisName, kind, index, count)).filter(Boolean); return ranges.length ? { ...cf, ranges } : null; }).filter(Boolean);
       // validation rules follow their cells
@@ -682,5 +841,5 @@
     redo() { const g = this.history.redo(); return g ? this._apply(g, false) : null; }
   }
 
-  return { cleanFilter, filterKey, compareValues, regionAround, cleanPage, MAX_ROWS, MAX_COLS, sameCell, cleanStyle, mergeStyle, cleanObject, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
+  return { cleanTable, TABLE_STYLES, cleanFilter, filterKey, compareValues, regionAround, cleanPage, MAX_ROWS, MAX_COLS, sameCell, cleanStyle, mergeStyle, cleanObject, colName, colIndex, parseRef, formatRef, parseRange, formatRange, key, unkey, Axis, Sheet, Workbook, History, parseInput, editText, display };
 });

@@ -173,6 +173,30 @@
     return out;
   }
 
+  // <autoFilter ref="A1:C10"><filterColumn colId="1"><filters><filter val="3"/></filters></filterColumn></autoFilter> -> a filter, or null
+  function readAutoFilter(attrText, inner, report) {
+    const a = quickAttrs(attrText), rg = a.ref ? M.parseRange(a.ref) : null, cols = {};
+    if (!rg || rg.r2 <= rg.r1) return null;
+    for (const fc of inner.matchAll(/<filterColumn\b([^>]*)>([\s\S]*?)<\/filterColumn>/g)) {
+      const fa = quickAttrs(fc[1]), id = rg.c1 + Number(fa.colId), fl = /<filters\b([^>]*)>([\s\S]*?)<\/filters>/.exec(fc[2]);
+      if (!fl || !Number.isInteger(id)) { report.lost.filterConditions = (report.lost.filterConditions || 0) + 1; continue; }
+      const show = []; if (/blank="(1|true)"/.test(fl[1])) show.push("");
+      for (const m of fl[2].matchAll(/<filter\b[^>]*val="([^"]*)"/g)) show.push(X.unescape(m[1]));
+      cols[id] = { show };
+    }
+    return M.cleanFilter({ ...rg, cols });
+  }
+  const TABLE_STYLE_OF = n => [2, 6, 9, 13, 16, 20].includes(n) ? "blue" : [3, 10, 17].includes(n) ? "orange" : [7, 14, 21].includes(n) ? "green" : [1, 4, 8, 11, 15, 18].includes(n) ? "gray" : "blue";
+  // xl/tables/tableN.xml -> a table (or null)
+  function readTable(xml, sheet) {
+    const head = /<table\b([^>]*)>/.exec(xml); if (!head) return null;
+    const a = quickAttrs(head[1]), rg = a.ref ? M.parseRange(a.ref) : null; if (!rg) return null;
+    const style = /<tableStyleInfo\b([^>]*)\/?>/.exec(xml), sa = style ? quickAttrs(style[1]) : {}, m = /(?:Medium|Light|Dark)(\d+)/.exec(sa.name || "");
+    const header = a.headerRowCount !== "0", total = Number(a.totalsRowCount) > 0;
+    const name = String(a.displayName || a.name || "").replace(/[^A-Za-z0-9_.\\]/g, "_");
+    return M.cleanTable({ name: /^[A-Za-z_\\]/.test(name) ? name : "T_" + name, range: rg, header, total, style: sa.name ? (m ? TABLE_STYLE_OF(Number(m[1])) : "blue") : "none", banded: sa.showRowStripes !== "0" });
+  }
+
   // ------------------------------------------------------------------ a worksheet
   const FN_RE = /([A-Za-z_][A-Za-z0-9_.]*)\(/g;
   async function readSheet(text, ctx, sheet, report, onCells) {
@@ -322,25 +346,12 @@
       if (skipped) report.lost.conditionalFormatting = (report.lost.conditionalFormatting || 0) + skipped;
     }
     void 0;
-     add("hyperlinks", count(/<hyperlink\b/g)); add("tables", count(/<tablePart\b/g));
-    { // an AutoFilter on the sheet itself (not on a table): its block and the values left showing
+     add("hyperlinks", count(/<hyperlink\b/g)); 
+    { // an AutoFilter on the sheet itself (a table's own filter is read with the table)
       const af = /<autoFilter\b([^>]*?)(\/>|>([\s\S]*?)<\/autoFilter>)/.exec(tail);
-      if (af) {
-        const a = quickAttrs(af[1]), rg = a.ref ? M.parseRange(a.ref) : null, cols = {};
-        if (rg && rg.r2 > rg.r1) {
-          for (const fc of (af[3] || "").matchAll(/<filterColumn\b([^>]*)>([\s\S]*?)<\/filterColumn>/g)) {
-            const fa = quickAttrs(fc[1]), id = rg.c1 + Number(fa.colId), fl = /<filters\b([^>]*)>([\s\S]*?)<\/filters>/.exec(fc[2]);
-            if (!fl || !Number.isInteger(id)) { report.lost.filterConditions = (report.lost.filterConditions || 0) + 1; continue; }
-            const show = []; if (/blank="(1|true)"/.test(fl[1])) show.push("");
-            for (const m of fl[2].matchAll(/<filter\b[^>]*val="([^"]*)"/g)) show.push(X.unescape(m[1]));
-            cols[id] = { show };
-          }
-          const f = M.cleanFilter({ ...rg, cols });
-          if (f) { sheet.filter = f; for (let r = f.r1 + 1; r <= f.r2; r++) sheet.rows.hid.delete(r); }      // those rows are hidden by the filter, not by hand
-        } else report.lost.autoFilters = (report.lost.autoFilters || 0) + 1;
-      }
+      if (af) { const f = readAutoFilter(af[1], af[3] || "", report); if (f) { sheet.filter = f; for (let r = f.r1 + 1; r <= f.r2; r++) sheet.rows.hid.delete(r); } else report.lost.autoFilters = (report.lost.autoFilters || 0) + 1; }
     }
-    add("protectedSheets", count(/<sheetProtection\b/g)); add("sparklines", count(/<x14:sparklineGroup\b/g)); add("groupedRows", count(/outlineLevel=/g) ? 1 : 0);
+        add("protectedSheets", count(/<sheetProtection\b/g)); add("sparklines", count(/<x14:sparklineGroup\b/g)); add("groupedRows", count(/outlineLevel=/g) ? 1 : 0);
     return { defCol, defRow };
   }
 
@@ -469,6 +480,18 @@
       try {
         await readSheet(sheetText, ctx, sheet, report, n => options.onProgress && options.onProgress((done + 0.5) / sheetEls.length, n));
         const rels = await relsOf(zip, rel.target), drawingRid = (/<drawing\b[^>]*r:id="([^"]+)"/.exec(sheetText) || [])[1];
+        for (const m of sheetText.matchAll(/<tablePart\b[^>]*r:id="([^"]+)"/g)) {
+          const tr = rels[m[1]]; if (!tr) continue;
+          const tx = await text(tr.target); const tb = tx ? readTable(tx, sheet) : null;
+          if (tb) {
+            tb.id = "t" + (sheets.reduce((n, sh) => n + sh.tables.length, 0) + 1);
+            if (!sheets.some(sh => sh.tables.some(x => x.name.toLowerCase() === tb.name.toLowerCase()))) {
+              sheet.tables.push(tb);
+              const af = /<autoFilter\b([^>]*?)(\/>|>([\s\S]*?)<\/autoFilter>)/.exec(tx || "");
+              if (af && !sheet.filter) { const f = readAutoFilter(af[1].includes("ref=") ? af[1] : af[1] + ` ref="${M.formatRange(tb.range)}"`, af[3] || "", report); if (f) { sheet.filter = f; for (let r = f.r1 + 1; r <= f.r2; r++) sheet.rows.hid.delete(r); } }
+            } else report.lost.tables = (report.lost.tables || 0) + 1;
+          } else report.lost.tables = (report.lost.tables || 0) + 1;
+        }
         if (drawingRid && rels[drawingRid]) sheet.objects = (await readDrawing(zip, rels[drawingRid].target, sheet, sheet.name, ctx, report)).map((o, i) => M.cleanObject({ ...o, id: `o${i + 1}` })).filter(Boolean);
         if (/<legacyDrawing\b/.test(sheetText) && !lost.comments) lost.comments = 1;
       } catch (e) {

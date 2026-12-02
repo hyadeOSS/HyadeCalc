@@ -126,7 +126,7 @@
     { icon: "sort", label: t("hc.sort.custom", "Sort…"), action: sortDialog },
     { icon: "filter_alt", label: sheet().filter ? t("hc.filter.remove", "Remove filter") : t("hc.filter.add", "Add filter"), action: toggleFilter },
     { icon: "filter_alt_off", label: t("hc.filter.clear-all", "Clear all filters"), disabled: !sheet().filter || !Object.keys(sheet().filter.cols).length, action: D.clearFilters },
-    ...(D.items.length ? ["-"] : []), ...D.items.slice().sort((a, b) => (a.order || 0) - (b.order || 0))
+    ...(D.items.length ? ["-"] : []), ...D.items.slice().sort((a, b) => (a.order || 0) - (b.order || 0)).map(i => { let o = i; if (typeof o.label === "function") o = { ...o, label: o.label() }; if (o.enabled) o = { ...o, disabled: !o.enabled() }; return o; })
   ];
   bar.append(el("span.tb-sep"), mk("sort_by_alpha", t("hc.sort.quick-asc", "Sort A → Z"), () => D.quickSort(false)), mk("swap_vert", t("hc.sort.quick-desc", "Sort Z → A"), () => D.quickSort(true)), filterBtn, dataMenu);
   HC.on("selection", () => { if (G.wb) filterBtn.classList.toggle("on", !!sheet().filter); });

@@ -12,7 +12,7 @@ It is built step by step, one screen at a time.
 | 4 | Cell formatting, number formats and TEXT(), merged cells, frozen panes, toolbar | done |
 | 5 | Pictures and charts (8 chart types, live from the cells), move/resize/copy, paste and drop | done |
 | 6 | `.xlsx` and `.csv` (copy or edit in place), Save as / Export, page setup, preview, printing and PDF | done |
-| 7 | Sort, filter, validation, conditional formatting, tables, pivots, insert/delete rows and columns | |
+| 7 | Insert/delete/hide rows and columns, sort, filter, validation, conditional formatting, pivot tables, tables with structured references | done |
 | 8 | Sparklines, the rest of the functions, accessibility, store release | |
 
 ### Requirements
@@ -34,13 +34,14 @@ A hyadeOS that serves the Store's trusted apps on the system's origin (HyadeCalc
 - `ide/grid.js`, `ide/sheet.js`: the canvas grid and its editing, and the screen around it (bars, tabs, autosave).
 - `ide/csv.js`, `ide/xml.js`, `ide/xlsx-read.js`, `ide/xlsx-write.js`: `.csv` and `.xlsx` reading and writing (pure, JSZip from the desktop). `ide/io.js`: opening (copy or direct), Save as / Export, file browser, settings, import report.
 - `ide/print-layout.js`, `ide/print-render.js`, `ide/print.js`, `engine/pdf.js`: page splitting, page painting (shares the grid's cell painter), page setup and preview, PDF writer (each page a JPEG: the text isn't selectable).
+- `ide/data-ui.js`, `ide/validation-ui.js`, `ide/condfmt-ui.js`, `ide/pivot-ui.js`, `ide/table-ui.js`: the Data menu tools. Pure parts: `ide/validation.js`, `engine/condfmt.js`, `engine/pivot.js`, `engine/tables.js` (structured references).
 - `ide/files.js`, `ide/home.js`, `ide/app.js`: workbooks on disk, the welcome screen, the start.
 - `dev/server.js`: a stand-in for hyadeOS for development: `node dev/server.js [port] [hyadeOS folder]`.
 - `test/model.test.js`, `test/engine.test.js`, `test/graph.test.js`: unit tests (`node test/<name>.test.js`); `test/csv`, `xlsx-read`, `xlsx-write`, `pdf`, `print`: the file formats and printing (`test/check_xlsx.py` checks written files with openpyxl and LibreOffice); `test/*.e2e.js`: browser checks against the stand-in, each on a fresh `dev/server.js`.
 
 ### Known limits
 
-Importing an `.xlsx` drops data validation, conditional formatting, tables, pivots, macros, comments and defined names (the import report lists what was lost). PDF pages are pictures. Compatibility was checked with openpyxl and LibreOffice, not with Microsoft Excel.
+Importing an `.xlsx` drops pivot tables (their result stays as values), macros, comments, defined names and a few kinds of rules (the import report lists what was lost). Pivot tables are kept in HyadeCalc files and written to `.xlsx` as plain values; a refresh is manual. A sheet has one AutoFilter, shared with its first table. PDF pages are pictures. Compatibility was checked with openpyxl and LibreOffice, not with Microsoft Excel.
 
 ### Workbook file
 

@@ -104,6 +104,13 @@
     wb.sheetsChanged(); markDirty(); G.attach(wb, wb.sheets.length - 1); renderTabs(); G.onSelection(G.range(), G.active());
   }
   $("btn-add-sheet").addEventListener("click", () => { addSheet(); G.focus(); });
+  // a new sheet with a given (unique) name, shown; returns its index
+  function newSheet(name) {
+    if (G.editing) G.commitEdit();
+    wb.sheets.push(new M.Sheet(wb.uniqueSheetName(name || t("hc.sheet.default-name", "Sheet"))));
+    wb.sheetsChanged(); markDirty(); G.attach(wb, wb.sheets.length - 1); renderTabs(); G.onSelection(G.range(), G.active());
+    return wb.sheets.length - 1;
+  }
   function tabMenu(at, i) {
     HC.menu(at, [
       { icon: "edit", label: t("hc.sheet.rename", "Rename"), action: () => renameSheet(i) },
@@ -149,5 +156,5 @@
     renderTabs(); refreshHistory(); G.onSelection(G.range(), G.active());
   });
   $("btn-file").addEventListener("click", event => HC.IO.fileMenu(event.currentTarget));
-  HC.Sheet = { flush, save: () => save(), markDirty, get workbook() { return wb; } };
+  HC.Sheet = { flush, save: () => save(), markDirty, newSheet, get workbook() { return wb; } };
 })();

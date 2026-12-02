@@ -69,11 +69,19 @@ if os.path.exists(f):
     ok(red.dxf is not None and red.dxf.font.b and red.dxf.fill.bgColor.rgb in ("FFFFC7CE", "00FFC7CE"), "the red format kept its fill and bold")
     ok(any(r.type == "expression" and r.stopIfTrue for _, r in rules), "stopIfTrue kept")
     ok(sorted(r.priority for _, r in rules) == list(range(1, 16)), "priorities 1..15")
+f = os.path.join(d, "rt-tables.xlsx")
+if os.path.exists(f):
+    ws = openpyxl.load_workbook(f).worksheets[0]
+    tb = ws.tables
+    ok(sorted(tb.keys()) == ["Plain", "Sales"], f"tables seen by openpyxl: {sorted(tb.keys())}")
+    ok(tb["Sales"].ref == "A1:D5" and tb["Sales"].totalsRowCount == 1 and tb["Sales"].tableStyleInfo.name == "TableStyleMedium7", "Sales: range, totals row, style")
+    ok(tb["Plain"].tableStyleInfo.showRowStripes in (False, 0), "Plain: no banded rows")
+    ok([c.name for c in tb["Sales"].tableColumns] == ["Item", "Qty", "Price", "Line"], "column names match the headers")
 # LibreOffice: open, recalc and convert to CSV and PDF
 soffice = subprocess.run("which soffice libreoffice", shell=True, capture_output=True, text=True).stdout.split()
 if soffice:
     out = tempfile.mkdtemp()
-    for n in ["rt-basic.xlsx", "rt-styles.xlsx", "rt-objects.xlsx", "rt-validation.xlsx", "rt-conditional.xlsx", "hostile.xlsx"]:
+    for n in ["rt-basic.xlsx", "rt-styles.xlsx", "rt-objects.xlsx", "rt-validation.xlsx", "rt-conditional.xlsx", "rt-tables.xlsx", "hostile.xlsx"]:
         p = os.path.join(d, n)
         if not os.path.exists(p): continue
         for fmt in ("csv", "pdf"):

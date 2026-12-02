@@ -123,4 +123,12 @@ ws.conditional_format("J1:J10", {"type": "icon_set", "icon_style": "4_traffic_li
 for r in range(10):
     for c in range(5, 10): ws.write(r, c, r * (c - 4) * 10)
 wb.close()
+# ---------------------------------------------------------------- tables
+wb = xlsxwriter.Workbook(path("tables.xlsx"))
+ws = wb.add_worksheet("T")
+rows = [("Item", "Qty", "Price"), ("Bread", 2, 3.0), ("Milk", 4, 1.5), ("Rent", 1, 900.0)]
+ws.add_table("A1:D5", {"name": "Sales", "style": "Table Style Medium 7", "total_row": True, "columns": [{"header": "Item", "total_string": "Total"}, {"header": "Qty", "total_function": "sum"}, {"header": "Price", "total_function": "sum"}, {"header": "Line", "formula": "=[@Qty]*[@Price]", "total_function": "sum"}], "data": [list(r) for r in rows[1:]] + [["", "", ""]]})
+ws.write("G1", "Sum"); ws.write_formula("H1", "=SUM(Sales[Qty])")
+ws.add_table("A10:B13", {"name": "Plain", "style": "Table Style Medium 3", "autofilter": True, "banded_rows": False, "columns": [{"header": "A"}, {"header": "B"}], "data": [[1, 2], [3, 4], [5, 6]]})
+wb.close()
 print("fixtures written")

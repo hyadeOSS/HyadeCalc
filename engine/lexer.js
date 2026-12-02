@@ -5,7 +5,7 @@
   const E = root.HyadeCalcEngine = root.HyadeCalcEngine || {};
   class ParseError extends Error { constructor(message, pos) { super(message); this.pos = pos; } }
 
-  const CELL = /^(\$?)([A-Za-z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_.(])/;
+  const CELL = /^(\$?)([A-Za-z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_.(\[])/;
   const COLREF = /^(\$?)([A-Za-z]{1,3})(?=:\$?[A-Za-z])/;
   const ROWREF = /^(\$?)(\d+)(?=:\$?\d)/;
   const NUMBER = /^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/;
@@ -13,6 +13,12 @@
   const IDENT = /^[\p{L}_\\][\p{L}\p{N}_.\\]*/u;
   const ERRLIT = /^#(NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|CIRC!|SPILL!)/i;
 
+  // the end of a [...] group starting at i (nested brackets and ' escapes allowed), or -1
+  function bracketEnd(src, i) {
+    let depth = 0;
+    for (let k = i; k < src.length; k++) { const ch = src[k]; if (ch === "'") { k++; continue; } if (ch === "[") depth++; else if (ch === "]") { depth--; if (depth === 0) return k + 1; } }
+    return -1;
+  }
   // opts.locale "it": comma for decimals, VERO/FALSO, \ between the columns of {...}; the stored form (no opts) is English
   function lex(src, opts) {
     const it = !!(opts && opts.locale === "it"), toks = [], n = src.length;
@@ -62,8 +68,10 @@
         m = (it ? NUMBER_IT : NUMBER).exec(rest());
         toks.push({ type: "num", value: Number(m[0].replace(",", ".")), pos: i }); i += m[0].length; continue;
       }
+      if (ch === "[") { const e = bracketEnd(src, i); if (e < 0) throw new ParseError("Unclosed [", i); toks.push({ type: "structref", value: src.slice(i, e), pos: i }); i = e; continue; }      // [@Column] inside a table
       if ((m = IDENT.exec(rest()))) {
         const word = m[0], after = src[i + word.length];
+        if (after === "[") { const e = bracketEnd(src, i + word.length); if (e < 0) throw new ParseError("Unclosed [", i); toks.push({ type: "structref", value: src.slice(i, e), pos: i }); i = e; continue; }      // Table1[Column]
         if (after === "!") { toks.push({ type: "sheet", value: word, pos: i }); i += word.length + 1; continue; }
         if (after === "(") { toks.push({ type: "fn", value: word.toUpperCase(), pos: i, end: i + word.length }); i += word.length + 1; toks.push({ type: "(", pos: i - 1 }); continue; }
         const up = word.toUpperCase();
@@ -81,6 +89,6 @@
     return toks;
   }
 
-  Object.assign(E, { ParseError, lex });
+  Object.assign(E, { ParseError, lex, bracketEnd });
   if (typeof module === "object" && module.exports) module.exports = E;
 })(typeof globalThis !== "undefined" ? globalThis : this);

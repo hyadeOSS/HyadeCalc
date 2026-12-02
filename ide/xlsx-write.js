@@ -37,6 +37,55 @@
   const FONTS = { arial: "Arial", verdana: "Verdana", georgia: "Georgia", times: "Times New Roman", courier: "Courier New", mono: "Consolas", poppins: "Poppins", inter: "Calibri" };
   const BORDER = { 1: "thin", 2: "medium", 3: "thick", 4: "dashed", 5: "dotted" };
 
+  const TABLE_STYLE_NAME = { blue: "TableStyleMedium2", green: "TableStyleMedium7", orange: "TableStyleMedium3", gray: "TableStyleMedium1", none: "" };
+  // the table headers must be unique text that matches the header cells
+  function tableColumns(sh, t) {
+    const seen = new Set(), names = [];
+    for (let c = t.range.c1; c <= t.range.c2; c++) {
+      const x = (sh.cells || {})[ref(t.range.r1, c)]; let name = x && x.v != null && x.v !== "" && !(typeof x.v === "object") ? String(x.v) : "Column" + (c - t.range.c1 + 1); const base = name; let k = 2;
+      while (seen.has(name.toLowerCase())) name = base + k++; seen.add(name.toLowerCase()); names.push(name);
+    }
+    return names;
+  }
+  function tableXml(sh, t, id) {
+    const names = tableColumns(sh, t), g = t.range, ref0 = `${ref(g.r1, g.c1)}:${ref(g.r2, g.c2)}`, dataEnd = g.r2 - (t.total ? 1 : 0);
+    const f = sh.filter && sh.filter.r1 === g.r1 && sh.filter.c1 === g.c1 && sh.filter.c2 === g.c2 && (sh.filter.r2 === dataEnd || sh.filter.r2 === g.r2) ? sh.filter : null;
+    let af = "";
+    if (t.header !== false && f) {
+      const cols = Object.entries(f.cols || {}).map(([c, v]) => { const blank = v.show.includes(""), vals = v.show.filter(x => x !== ""); return `<filterColumn colId="${Number(c) - g.c1}"><filters${blank ? ' blank="1"' : ""}>${vals.map(x => `<filter val="${escA(x)}"/>`).join("")}</filters></filterColumn>`; });
+      af = `<autoFilter ref="${ref(g.r1, g.c1)}:${ref(dataEnd, g.c2)}">${cols.join("")}</autoFilter>`;
+    }
+    const sn = TABLE_STYLE_NAME[t.style];
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="${id}" name="${escA(t.name)}" displayName="${escA(t.name)}" ref="${ref0}"${t.header === false ? ' headerRowCount="0"' : ""}${t.total ? ' totalsRowCount="1"' : ""}>${af}<tableColumns count="${names.length}">${names.map((n, i) => `<tableColumn id="${i + 1}" name="${escA(n)}"/>`).join("")}</tableColumns><tableStyleInfo${sn ? ` name="${sn}"` : ""} showFirstColumn="0" showLastColumn="0" showRowStripes="${t.banded === false ? 0 : 1}" showColumnStripes="0"/></table>`;
+  }
+  // structured references the way files spell them: Table1[Col] or Table1[[#This Row],[Col]] (never [@Col] or a bare [[#This Row],Col])
+  function normalizeStructured(text, tables, own) {
+    if (!E || !E.lex || text.indexOf("[") < 0) return text;
+    let toks; try { toks = E.lex(text); } catch (e) { return text; }
+    let out = "", pos = 0;
+    for (const t of toks) {
+      if (t.type === "end") break;
+      out += text.slice(pos, t.pos); let piece = text.slice(t.pos, t.end);
+      if (t.type === "structref") {
+        const i = piece.indexOf("["), name = piece.slice(0, i), inner = piece.slice(i + 1, -1);
+        const table = name ? null : tables.find(x => x.sheetIndex === own.sheetIndex && own.row >= x.range.r1 && own.row <= x.range.r2 && own.col >= x.range.c1 && own.col <= x.range.c2);
+        const tname = name || (table && table.name);
+        if (tname) {
+          const items = []; let depth = 0, cur = "";
+          for (let k = 0; k < inner.length; k++) { const ch = inner[k]; if (ch === "'") { cur += ch + (inner[k + 1] || ""); k++; continue; } if (ch === "[") depth++; if (ch === "]") depth--; if (ch === "," && depth === 0) { items.push(cur.trim()); cur = ""; } else cur += ch; }
+          if (cur.trim() || !items.length) items.push(cur.trim());
+          const fixed = [];
+          for (let it of items) {
+            if (it.startsWith("@")) { fixed.push("[#This Row]"); it = it.slice(1); if (!it) continue; }
+            fixed.push(it.startsWith("[") ? it : (it.startsWith("#") ? "[" + it + "]" : "[" + it + "]"));
+          }
+          piece = fixed.length === 1 && !/^\[#/.test(fixed[0]) ? tname + fixed[0] : tname + "[" + fixed.join(",") + "]";
+        }
+      }
+      out += piece; pos = t.end;
+    }
+    return out + text.slice(pos);
+  }
   // differential formats for conditional formatting
   function dxfXml(list) {
     if (!list.length) return '<dxfs count="0"/>';
@@ -101,7 +150,7 @@
   }
 
   // ------------------------------------------------------------------ a worksheet
-  function sheetXml(sh, idx, strings, opts, hasDrawing, selected) {
+  function sheetXml(sh, idx, strings, opts, hasDrawing, selected, tableRids) {
     const used = { r2: 0, c2: 0 }; let any = false;
     const cellKeys = Object.keys(sh.cells || {});
     const cells = [];
@@ -150,7 +199,7 @@
         const [, c, cell] = cells[ci++], s = cell.s ? ` s="${cell.s}"` : "", at = `r="${ref(r, c)}"${s}`;
         let v = cell.v;
         if (cell.f !== undefined && cell.f !== null) {
-          const f = `<f>${esc(excelFormula(String(cell.f)))}</f>`;
+          const f = `<f>${esc(excelFormula(opts.structured ? opts.structured(String(cell.f), idx, r, c) : String(cell.f)))}</f>`;
           if (opts.omitValues || v === undefined || v === null) row += `<c ${at}>${f}</c>`;
           else if (v && typeof v === "object" && v.err) row += `<c ${at} t="e">${f}<v>${esc(v.err)}</v></c>`;
           else if (typeof v === "boolean") row += `<c ${at} t="b">${f}<v>${v ? 1 : 0}</v></c>`;
@@ -165,7 +214,8 @@
       out += `<row ${attrs}>${row}</row>`;
     }
     out += "</sheetData>";
-    if (sh.filter) {
+    const ownedByTable = sh.filter && (sh.tables || []).some(t => t.header !== false && sh.filter.r1 === t.range.r1 && sh.filter.c1 === t.range.c1 && sh.filter.c2 === t.range.c2 && (sh.filter.r2 === t.range.r2 - (t.total ? 1 : 0) || sh.filter.r2 === t.range.r2));
+    if (sh.filter && !ownedByTable) {
       const f = sh.filter, ref = `${colName(f.c1)}${f.r1 + 1}:${colName(f.c2)}${f.r2 + 1}`;
       const cols = Object.entries(f.cols || {}).map(([c, v]) => { const blank = v.show.includes(""), vals = v.show.filter(x => x !== ""); return `<filterColumn colId="${Number(c) - f.c1}"><filters${blank ? ' blank="1"' : ""}>${vals.map(x => `<filter val="${escA(x)}"/>`).join("")}</filters></filterColumn>`; });
       out += cols.length ? `<autoFilter ref="${ref}">${cols.join("")}</autoFilter>` : `<autoFilter ref="${ref}"/>`;
@@ -225,6 +275,7 @@
     out += pp.options + pp.margins + pp.setup + pp.hf;
     void idx;
     if (hasDrawing) out += '<drawing r:id="rId1"/>';
+    if (tableRids && tableRids.length) out += `<tableParts count="${tableRids.length}">${tableRids.map(r => `<tablePart r:id="${r}"/>`).join("")}</tableParts>`;
     return out + "</worksheet>";
   }
 
@@ -311,8 +362,9 @@
     const names = sheets.map(s => cleanName(s.name, taken));
     const strings = { map: new Map(), list: [], count: 0 }, styles = [{}].concat((doc.styles || []).slice(1));
     const overrides = [], types = new Set(), sheetRels = [];
-    const dxfList = [], dxfMap = new Map(), sheetOpts = { ...options, dxfId: st => { const key = JSON.stringify(st); let id = dxfMap.get(key); if (id === undefined) { id = dxfList.length; dxfList.push(st); dxfMap.set(key, id); } return id; } };
-    let imageN = 0, chartN = 0, drawingN = 0;
+    const flatTables = []; sheets.forEach((x, k) => { for (const tb of x.tables || []) flatTables.push({ name: tb.name, sheetIndex: k, range: tb.range }); });
+    const dxfList = [], dxfMap = new Map(), sheetOpts = { ...options, structured: (text, sheetIdx, row, col) => normalizeStructured(text, flatTables, { sheetIndex: sheetIdx, row, col }), dxfId: st => { const key = JSON.stringify(st); let id = dxfMap.get(key); if (id === undefined) { id = dxfList.length; dxfList.push(st); dxfMap.set(key, id); } return id; } };
+    let imageN = 0, chartN = 0, drawingN = 0, tableN = 0;
     const getRangeFor = home => rg => { const sh = sheets.find((s, i) => names[i] === (rg.sheet || home)) || sheets.find(s => s.name === (rg.sheet || home)); const out = []; for (let r = rg.r1; r <= rg.r2; r++) { const row = []; for (let c = rg.c1; c <= rg.c2; c++) { const x = sh && sh.cells && sh.cells[ref(r, c)]; row.push(x && x.v !== undefined ? x.v : null); } out.push(row); } return out; };
 
     for (let i = 0; i < sheets.length; i++) {
@@ -339,16 +391,24 @@
           report.charts++;
         }
       }
-      const hasDrawing = !!drawingXml;
+      const hasDrawing = !!drawingXml, sheetRelList = [];
       if (hasDrawing) {
         drawingN++;
         zip.file(`xl/drawings/drawing${drawingN}.xml`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${REL}">${drawingXml}</xdr:wsDr>`);
         zip.file(`xl/drawings/_rels/drawing${drawingN}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${drawingRels}</Relationships>`);
         overrides.push([`/xl/drawings/drawing${drawingN}.xml`, "application/vnd.openxmlformats-officedocument.drawing+xml"]);
-        zip.file(`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/drawing" Target="../drawings/drawing${drawingN}.xml"/></Relationships>`);
+        sheetRelList.push(`<Relationship Id="rId1" Type="${REL}/drawing" Target="../drawings/drawing${drawingN}.xml"/>`);
       }
       void rels; void parts; void sheetRels;
-      zip.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(sh, i, strings, sheetOpts, hasDrawing, i === 0));
+      const tableRids = [];
+      for (const tb of sh.tables || []) {
+        tableN++; const rid = "rId" + (sheetRelList.length + 1);
+        zip.file(`xl/tables/table${tableN}.xml`, tableXml(sh, tb, tableN));
+        overrides.push([`/xl/tables/table${tableN}.xml`, "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"]);
+        sheetRelList.push(`<Relationship Id="${rid}" Type="${REL}/table" Target="../tables/table${tableN}.xml"/>`); tableRids.push(rid); report.tables = (report.tables || 0) + 1;
+      }
+      if (sheetRelList.length) zip.file(`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheetRelList.join("")}</Relationships>`);
+      zip.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(sh, i, strings, sheetOpts, hasDrawing, i === 0, tableRids));
       overrides.push([`/xl/worksheets/sheet${i + 1}.xml`, "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"]);
     }
     zip.file("xl/sharedStrings.xml", sharedStringsXml(strings));

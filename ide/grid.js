@@ -27,9 +27,11 @@
     if (text[0] === "=" && text.length > 1 && E) {
       const en = lang() === "en" ? text.slice(1) : E.translate(text.slice(1), lang(), "en");
       if (en === null) return { error: HC.t("hc.formula.unreadable", "This formula can't be read.") };
-      const c = E.compile(en);
+      const tables = G.wb && G.wb.engine && G.wb.engine._tables ? G.wb.engine._tables() : [], at = G.editing ? { r: G.editing.r, c: G.editing.c } : G.active();
+      const own = { sheetIndex: G.sheetIndex, row: at.r, col: at.c }, canon = E.canonicalTables && en.includes("[") ? E.canonicalTables(en, tables, own) : en;
+      const c = E.compile(E.expandTables && canon.includes("[") ? E.expandTables(canon, tables, own) : canon);
       if (!c.ok) return { error: HC.t("hc.formula.error", "Formula error: {message}", { message: c.message }) };
-      return { cell: { f: en } };
+      return { cell: { f: canon } };
     }
     if (lang() === "it" && /^[+-]?(\d+,\d*|,\d+)(e[+-]?\d+)?%?$/i.test(text.trim())) text = text.trim().replace(",", ".");
     const typed = E && E.serialOf ? typedValue(text) : null;
@@ -183,11 +185,43 @@
     sh._cf = { rev: wbk.dataRev, rules: sh.condFormats, resolve };
     return resolve;
   };
+  // table styles: header, banded rows and totals row as an under-layer of the conditional formats
+  const TPAL = { blue: ["#2f5597", "#e9eff8", "#d5e0f2"], green: ["#548235", "#ecf3e4", "#d9e7c9"], orange: ["#c55a11", "#fbeee4", "#f5d9c3"], gray: ["#595959", "#efefef", "#dcdcdc"] };
+  G.tableLayer = (sh, ra, rb, ca, cb) => {
+    if (!sh.tables || !sh.tables.length) return null;
+    let out = null;
+    for (const t of sh.tables) {
+      const pal = TPAL[t.style]; if (!pal) continue; const g = t.range;
+      if (g.r2 < ra || g.r1 > rb || g.c2 < ca || g.c1 > cb) continue;
+      const dataA = g.r1 + (t.header ? 1 : 0), dataB = g.r2 - (t.total ? 1 : 0);
+      for (let r = Math.max(ra, g.r1); r <= Math.min(rb, g.r2); r++) for (let c = Math.max(ca, g.c1); c <= Math.min(cb, g.c2); c++) {
+        let st = null;
+        if (t.header && r === g.r1) st = { fl: pal[0], c: "#ffffff", b: true };
+        else if (t.total && r === g.r2) st = { fl: pal[2], c: "#1f2328", b: true };
+        else if (t.banded && (r - dataA) % 2 === 0 && r >= dataA && r <= dataB) st = { fl: pal[1], c: "#1f2328" };
+        else if (r >= dataA && r <= dataB) st = { c: "#1f2328", fl: "#ffffff" };
+        if (!st) continue;
+        const cell = sh.get(r, c), own = cell ? G.wb.style(cell.s) : null;
+        if (own && own.c && !(t.header && r === g.r1)) delete st.c;
+        if (own && own.fl) delete st.fl;
+        (out = out || new Map()).set(r * MAX_COLS + c, st);
+      }
+    }
+    return out;
+  };
   // the results for every cell of a block: Map(key -> result), or null
   G.cfBlock = (sh, ra, rb, ca, cb) => {
-    const resolve = G.cfResolver(sh); if (!resolve) return null;
+    const resolve = G.cfResolver(sh), tb = G.tableLayer(sh, ra, rb, ca, cb);
+    if (!resolve && !tb) return null;
     const out = new Map();
-    for (let r = ra; r <= rb; r++) for (let c = ca; c <= cb; c++) { const x = sh.get(r, c), res = resolve(r, c, x ? x.v : null); if (res) out.set(r * MAX_COLS + c, res); }
+    for (let r = ra; r <= rb; r++) for (let c = ca; c <= cb; c++) {
+      const key = r * MAX_COLS + c, x = sh.get(r, c); let res = resolve ? resolve(r, c, x ? x.v : null) : null; const t = tb && tb.get(key);
+      if (t) {
+        res = res || {}; const st = res.style || (res.style = {});
+        if (st.fl === undefined && !res.fill && t.fl) st.fl = t.fl; if (st.c === undefined && t.c) st.c = t.c; if (st.b === undefined && t.b) st.b = true;
+      }
+      if (res) out.set(key, res);
+    }
     return out.size ? out : null;
   };
   const mergedCache = new Map();

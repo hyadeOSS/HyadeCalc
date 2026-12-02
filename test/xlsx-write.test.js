@@ -1,7 +1,7 @@
 // Tests of the .xlsx writer: node test/xlsx-write.test.js  (round trip with our reader; independent checks in check_xlsx.py)
 const assert = require("assert");
 const fs = require("fs"), path = require("path"), os = require("os");
-for (const f of ["values", "lexer", "parser", "evaluator", "functions/core", "functions/math", "functions/stat", "functions/logic", "functions/text", "functions/lookup", "functions/datetime", "functions/info", "numfmt", "shift", "charts", "names", "graph"]) require(`../engine/${f}.js`);
+for (const f of ["values", "lexer", "parser", "evaluator", "functions/core", "functions/math", "functions/stat", "functions/logic", "functions/text", "functions/lookup", "functions/datetime", "functions/info", "numfmt", "shift", "charts", "names", "tables", "graph"]) require(`../engine/${f}.js`);
 const E = globalThis.HyadeCalcEngine, M = require("../ide/model.js");
 const JSZip = require(process.env.JSZIP || path.join(process.env.HYADEOS_DIR || path.join(__dirname, "../../hyadeoss/stable"), "desktop/assets/vendor/jszip.min.js"));
 globalThis.JSZip = JSZip;
@@ -14,7 +14,7 @@ const eq = assert.deepStrictEqual;
 const roundTrip = async (doc) => { const { bytes, report } = await W.write(doc, { JSZip }); const back = await R.read(bytes, { locale: "en" }); return { bytes, report, back, wb: M.Workbook.fromJSON(back.doc, E.Engine) }; };
 
 (async () => {
-  for (const name of ["basic.xlsx", "styles.xlsx", "layout.xlsx", "objects.xlsx", "date1904.xlsx", "validation.xlsx", "conditional.xlsx"]) {
+  for (const name of ["basic.xlsx", "styles.xlsx", "layout.xlsx", "objects.xlsx", "date1904.xlsx", "validation.xlsx", "conditional.xlsx", "tables.xlsx"]) {
     await test(`round trip ${name}: reader → writer → reader gives the same workbook`, async () => {
       const { doc } = await R.read(fx(name), { locale: "en" });
       const a = M.Workbook.fromJSON(doc, E.Engine), { bytes, back, report } = await roundTrip(doc), b = M.Workbook.fromJSON(back.doc, E.Engine);
@@ -22,12 +22,12 @@ const roundTrip = async (doc) => { const { bytes, report } = await W.write(doc, 
       eq(b.sheets.map(s => s.name), a.sheets.map(s => s.name));
       for (let i = 0; i < a.sheets.length; i++) {
         const sa = a.sheets[i], sb = b.sheets[i];
-        eq(sb.merges, sa.merges, "merges"); eq(sb.freeze, sa.freeze, "freeze"); eq(sb.validations, sa.validations, "validation rules"); eq(sb.condFormats, sa.condFormats, "conditional formats");
+        eq(sb.merges, sa.merges, "merges"); eq(sb.freeze, sa.freeze, "freeze"); eq(sb.validations, sa.validations, "validation rules"); eq(sb.condFormats, sa.condFormats, "conditional formats"); eq(sb.tables.map(t => ({ ...t, id: "" })), sa.tables.map(t => ({ ...t, id: "" })), "tables"); eq(sb.filter, sa.filter, "filter");
         const ja = sa.toJSON(), jb = sb.toJSON();
         eq(Object.keys(jb.cells).sort(), Object.keys(ja.cells).sort(), "same cells");
         for (const k of Object.keys(ja.cells)) {
           const x = ja.cells[k], y = jb.cells[k];
-          eq(y.f, x.f, k + " formula"); eq(y.v, x.v, k + " value");
+          if (x.f && x.f.includes("[")) assert.ok(/Sales\[/.test(y.f), k + " structured formula gets the table name: " + y.f); else eq(y.f, x.f, k + " formula"); eq(y.v, x.v, k + " value");
           eq(b.style(y.s), a.style(x.s), k + " style");
         }
         eq(jb.cols, ja.cols, "col widths"); eq(jb.rows, ja.rows, "row heights");

@@ -5,7 +5,7 @@ for (const f of ["values", "lexer", "parser", "evaluator", "functions/core", "fu
 const E = globalThis.HyadeCalcEngine, M = require("../ide/model.js");
 const JSZip = require(process.env.JSZIP || path.join(process.env.HYADEOS_DIR || path.join(__dirname, "../../hyadeoss/stable"), "desktop/assets/vendor/jszip.min.js"));
 globalThis.JSZip = JSZip;
-const R = require("../ide/xlsx-read.js");
+require("../engine/tables.js"); const R = require("../ide/xlsx-read.js");
 const fx = n => fs.readFileSync(path.join(__dirname, "fixtures", n));
 let passed = 0, failed = 0;
 const test = async (name, fn) => { try { await fn(); passed++; console.log("PASS  " + name); } catch (e) { failed++; console.log("FAIL  " + name + "\n      " + (e.stack || e.message).split("\n").slice(0, 4).join("\n      ")); } };
@@ -140,6 +140,14 @@ const eq = assert.deepStrictEqual;
     eq(by("scale", r => r.points.length === 3).points.map(p => p.color), ["#f8696b", "#ffeb84", "#63be7b"]); eq(by("scale", r => r.points.length === 2).points.map(p => p.type), ["min", "max"]);
     eq(by("bar").color, "#638ec6"); eq([by("icons", r => r.set === "3arrows").reverse, by("icons", r => r.set === "3arrows").hideValue], [true, true]);
     const traffic = by("icons", r => r.set === "4traffic"); eq(traffic.points, [{ type: "num", val: 10 }, { type: "num", val: 50 }, { type: "num", val: 90 }].sort((a, b) => a.val - b.val));
+  });
+  await test("tables: names, ranges, styles and totals rows are read; structured formulas calculate", async () => {
+    const { wb, report } = await open("tables.xlsx"), tb = wb.sheet(0).tables;
+    eq(report.lost.tables, undefined); eq(tb.map(t => t.name), ["Sales", "Plain"]);
+    eq([tb[0].range, tb[0].total, tb[0].style, tb[0].banded], [{ r1: 0, c1: 0, r2: 4, c2: 3 }, true, "green", true]); eq([tb[1].style, tb[1].banded, tb[1].total], ["orange", false, false]);
+    eq(cell(wb, 0, "H1").f, "SUM(Sales[Qty])"); eq(cell(wb, 0, "H1").v, 7);
+    assert.ok(cell(wb, 0, "D2").f.includes("#This Row")); eq(cell(wb, 0, "D2").v, 6); eq(cell(wb, 0, "D4").v, 900);
+    eq(wb.sheet(0).filter, { r1: 0, c1: 0, r2: 3, c2: 3, cols: {} }, "the first table's own filter (a sheet has one)");
   });
   console.log(`\n${passed} passed${failed ? `, ${failed} FAILED` : ""}`); process.exitCode = failed ? 1 : 0;
 })();

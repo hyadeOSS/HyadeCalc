@@ -76,6 +76,7 @@
           if (area <= sh.cells.size) { const cells = sh.cells; for (let r = r1; r <= r2; r++) { const base = r * MAX_COLS; for (let c = c1; c <= c2; c++) { const cell = cells.get(base + c); if (cell !== undefined && cell.v !== undefined && cell.v !== null) fn(r, c, cell.v); } } }
           else for (const [k, cell] of sh.cells) { const r = Math.floor(k / MAX_COLS), c = k % MAX_COLS; if (r >= r1 && r <= r2 && c >= c1 && c <= c2 && cell.v !== undefined && cell.v !== null) fn(r, c, cell.v); }
         },
+        rowHidden: (s, r, manual) => { const ax = wb.sheets[s] && wb.sheets[s].rows; return !!ax && (ax.isFiltered(r) || (manual && ax.isHidden(r))); },
         now: () => new Date(), random: () => Math.random()
       };
     }
@@ -123,6 +124,14 @@
       return out;
     }
 
+    // the tables of the workbook, for structured references (Table1[Column])
+    _tables() {
+      const out = [];
+      this.wb.sheets.forEach((sh, i) => { for (const t of sh.tables || []) { const hdr = t.header !== false; out.push({ name: t.name, sheet: sh.name, sheetIndex: i, range: t.range, header: hdr, total: !!t.total, columns: Array.from({ length: t.range.c2 - t.range.c1 + 1 }, (_, k) => { const x = hdr ? sh.get(t.range.r1, t.range.c1 + k) : null; return x && x.v != null ? String(x.v) : "Column" + (k + 1); }) }); } });
+      return out;
+    }
+    _expand(text, s, r, c) { if (!E.expandTables || (text.indexOf("[") < 0 && !this._hasTables())) return text; return E.expandTables(text, this._tables(), { sheetIndex: s, sheetName: this.wb.sheets[s] && this.wb.sheets[s].name, row: r, col: c }); }
+    _hasTables() { return this.wb.sheets.some(sh => sh.tables && sh.tables.length); }
     _compile(text) { let c = this.compiled.get(text); if (!c) { c = E.compile(text); this.compiled.set(text, c); if (this.compiled.size > 50000) this.compiled.clear(); } return c; }
 
     // ------------------------------------------------------------------ the whole workbook (on open, or after a sheet is added, renamed, removed)
@@ -134,7 +143,7 @@
           const row = Math.floor(k / MAX_COLS); if (this.maxRow[s] === undefined || row > this.maxRow[s]) this.maxRow[s] = row;
           if (cell.v && typeof cell.v === "object" && typeof cell.v.err === "string") cell.v = E.err(cell.v.err);   // an error read back from a file
           if (cell.f == null) continue;
-          const r = Math.floor(k / MAX_COLS), c = k % MAX_COLS, comp = this._compile(cell.f);
+          const r = Math.floor(k / MAX_COLS), c = k % MAX_COLS, comp = this._compile(this._expand(cell.f, s, r, c));
           const f = { id: idOf(s, r, c), s, r, c, text: cell.f, comp };
           this.formulas.set(f.id, f);
           if (comp.ok) this._register(f);
@@ -150,7 +159,7 @@
         const id = idOf(s, r, c), old = this.formulas.get(id), cell = this.wb.sheets[s].get(r, c);
         if (old) { this._unregister(old); this.formulas.delete(id); }
         if (cell && cell.f != null) {
-          const comp = this._compile(cell.f), f = { id, s, r, c, text: cell.f, comp };
+          const comp = this._compile(this._expand(cell.f, s, r, c)), f = { id, s, r, c, text: cell.f, comp };
           this.formulas.set(id, f);
           if (comp.ok) this._register(f);
           seeds.add(id);
@@ -211,7 +220,7 @@
 
     // Evaluate formula text as if it were in cell (s, r, c), with that cell holding `override` (for data validation)
     evalWith(text, s, r, c, override) {
-      const comp = this._compile(text); if (!comp.ok) return ERR.NAME;
+      const comp = this._compile(this._expand(text, s, r, c)); if (!comp.ok) return ERR.NAME;
       const env = this.ctx.env, get = env.getValue;
       const ctx = { ...this.ctx, sheet: s, row: r, col: c, env: { ...env, getValue: (ss, rr, cc) => ss === s && rr === r && cc === c && override !== E.NO_OVERRIDE ? (override === undefined ? null : override) : get(ss, rr, cc) } };
       try { return comp.run(ctx); } catch (error) { return ERR.VALUE; }
