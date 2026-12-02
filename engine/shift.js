@@ -29,6 +29,62 @@
     return out + text.slice(pos);
   }
 
+
+  // Rewrite a formula when rows or columns are inserted into / deleted from a sheet (Excel's rules): references move,
+  // ranges grow or shrink, a reference to a deleted cell becomes #REF!.
+  //   restructure(text, ownSheet, targetSheet, "rows" | "cols", "insert" | "delete", index, count)
+  function restructure(text, ownSheet, target, axis, kind, index, count) {
+    let toks;
+    try { toks = E.lex(text); } catch (e) { return text; }
+    const rows = axis === "rows", limit = rows ? MAX_ROWS : MAX_COLS, same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+    const isRef = t => t && (t.type === "cell" || t.type === "colref" || t.type === "rowref");
+    const coord = t => t.type === "cell" ? (rows ? t.row : t.col) : t.type === "colref" ? (rows ? null : t.col) : (rows ? t.row : null);
+    const withCoord = (t, v) => {
+      if (t.type === "cell") { const r = rows ? v : t.row, c = rows ? t.col : v; return (t.absC ? "$" : "") + colName(c) + (t.absR ? "$" : "") + (r + 1); }
+      if (t.type === "colref") return (t.abs ? "$" : "") + colName(v);
+      return (t.abs ? "$" : "") + (v + 1);
+    };
+    const mapPoint = v => kind === "insert" ? (v >= index ? v + count : v) : (v < index ? v : v >= index + count ? v - count : null);
+    const mapStart = v => kind === "insert" ? (v >= index ? v + count : v) : (v < index ? v : v >= index + count ? v - count : index);
+    const mapEnd = v => kind === "insert" ? (v >= index ? v + count : v) : (v < index ? v : v >= index + count ? v - count : index - 1);
+    const edits = [];
+    let sheet = null, sheetPos = -1;
+    for (let i = 0; i < toks.length; i++) {
+      const t = toks[i];
+      if (t.type === "sheet") { sheet = t.value; sheetPos = t.pos; continue; }
+      if (!isRef(t)) { if (t.type !== "(" && t.type !== "!") sheet = null; continue; }
+      const applies = sheet ? same(sheet, target) : same(ownSheet, target), from = sheet ? sheetPos : t.pos;
+      const isRange = toks[i + 1] && toks[i + 1].type === ":" && isRef(toks[i + 2]) && toks[i + 2].type === t.type;
+      if (applies) {
+        if (isRange) {
+          const b = toks[i + 2], ca = coord(t), cb = coord(b);
+          if (ca !== null && cb !== null) {
+            const lo = Math.min(ca, cb), hi = Math.max(ca, cb), a2 = mapStart(lo), b2 = mapEnd(hi);
+            if (b2 < a2 || b2 >= limit) edits.push([from, b.end, "#REF!"]);
+            else if (a2 !== lo || b2 !== hi) edits.push([t.pos, b.end, withCoord(t, ca <= cb ? a2 : b2) + ":" + withCoord(b, ca <= cb ? b2 : a2)]);
+          }
+        } else {
+          const v = coord(t);
+          if (v !== null) { const n = mapPoint(v); if (n === null || n >= limit) edits.push([from, t.end, "#REF!"]); else if (n !== v) edits.push([t.pos, t.end, withCoord(t, n)]); }
+        }
+      }
+      if (isRange) i += 2;
+      sheet = null;
+    }
+    if (!edits.length) return text;
+    let out = "", pos = 0;
+    for (const [a, b, rep] of edits) { out += text.slice(pos, a) + rep; pos = b; }
+    return out + text.slice(pos);
+  }
+  // a block of cells (r1..r2) after the same change; null when it is gone
+  function restructureRange(rg, axis, kind, index, count) {
+    const rows = axis === "rows", lo = rows ? rg.r1 : rg.c1, hi = rows ? rg.r2 : rg.c2;
+    const s = kind === "insert" ? (lo >= index ? lo + count : lo) : (lo < index ? lo : lo >= index + count ? lo - count : index);
+    const e = kind === "insert" ? (hi >= index ? hi + count : hi) : (hi < index ? hi : hi >= index + count ? hi - count : index - 1);
+    if (e < s) return null;
+    return rows ? { ...rg, r1: s, r2: e } : { ...rg, c1: s, c2: e };
+  }
+
   // F4: A1 -> $A$1 -> A$1 -> $A1 -> A1, for the reference that ends at or contains the caret
   function cycleAbsolute(text, caret) {
     let toks;
@@ -66,6 +122,6 @@
     return out;
   }
 
-  Object.assign(E, { shiftFormula, cycleAbsolute, references });
+  Object.assign(E, { restructure, restructureRange, shiftFormula, cycleAbsolute, references });
   if (typeof module === "object" && module.exports) module.exports = E;
 })(typeof globalThis !== "undefined" ? globalThis : this);

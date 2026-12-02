@@ -80,6 +80,11 @@
   window.addEventListener("keydown", event => {
     if (HC.screen !== "sheet") return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); if (G.editing) G.commitEdit(); if (event.shiftKey) HC.IO.saveAs(); else flush(); }
+    else if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.key === "+" || event.key === "=" || event.key === "-") && !G.editing && document.activeElement && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+      const w = G.wholeSelection(); event.preventDefault();
+      if (!w) return HC.toast("info", t("hc.struct.select-first", "Select whole rows or columns first (click a row number or a column letter)."));
+      G.structure(w.axis, event.key === "-" ? "delete" : "insert", w.a, w.b - w.a + 1);
+    }
     else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") { event.preventDefault(); if (G.editing) G.commitEdit(); HC.Print.open(); }
   });
 

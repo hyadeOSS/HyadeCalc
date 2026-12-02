@@ -180,7 +180,7 @@
     const colsM = /<cols>([\s\S]*?)<\/cols>/.exec(head);
     if (colsM) for (const m of colsM[1].matchAll(/<col\b([^>]*?)\/?>/g)) {
       const a = quickAttrs(m[1]), min = Number(a.min) - 1, max = Math.min(Number(a.max) - 1, M.MAX_COLS - 1);
-      if (a.hidden === "1") report.lost.hiddenColumns = (report.lost.hiddenColumns || 0) + 1;
+      if ((a.hidden === "1" || a.hidden === "true") && max - min < 20000) for (let c = min; c <= max; c++) sheet.cols.hid.add(c);
       if (a.width && max - min < 2000) for (let c = min; c <= max; c++) sheet.cols.set(c, px(Number(a.width)));
       const sid = a.style ? styles.styleOf(a.style) : 0; if (sid && max - min < 2000) for (let c = min; c <= max; c++) sheet.colStyles.set(c, sid);
     }
@@ -195,7 +195,7 @@
         const ra = quickAttrs(rm[1]), r = ra.r ? Number(ra.r) - 1 : nextRow; nextRow = r + 1;
         if (r < 0 || r >= M.MAX_ROWS) continue;
         if (ra.ht && (ra.customHeight === "1" || Math.abs(Number(ra.ht) * 4 / 3 - defRow) > 1)) sheet.rows.set(r, Math.max(8, Math.round(Number(ra.ht) * 4 / 3)));
-        if (ra.hidden === "1") report.lost.hiddenRows = (report.lost.hiddenRows || 0) + 1;
+        if (ra.hidden === "1" || ra.hidden === "true") sheet.rows.hid.add(r);
         if (ra.customFormat === "1" && ra.s) { const sid = styles.styleOf(ra.s); if (sid) sheet.rowStyles.set(r, sid); }
         if (!rm[2]) continue;
         let cm, nextCol = 0; cellRe.lastIndex = 0;

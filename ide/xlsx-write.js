@@ -121,23 +121,24 @@
     const colInfo = new Map();
     for (const [k, v] of Object.entries(sh.cols || {})) colInfo.set(Number(k), { w: v });
     for (const [k, v] of Object.entries(sh.colStyles || {})) { const i = colInfo.get(Number(k)) || {}; i.s = v; colInfo.set(Number(k), i); }
+    for (const k of sh.hiddenCols || []) { const i = colInfo.get(k) || {}; i.h = true; colInfo.set(k, i); }
     if (colInfo.size) {
       const keys = [...colInfo.keys()].sort((a, b) => a - b), parts = [];
       for (let i = 0; i < keys.length;) {
         let j = i; const a = colInfo.get(keys[i]);
-        while (j + 1 < keys.length && keys[j + 1] === keys[j] + 1 && colInfo.get(keys[j + 1]).w === a.w && colInfo.get(keys[j + 1]).s === a.s) j++;
+        while (j + 1 < keys.length && keys[j + 1] === keys[j] + 1 && colInfo.get(keys[j + 1]).w === a.w && colInfo.get(keys[j + 1]).s === a.s && !!colInfo.get(keys[j + 1]).h === !!a.h) j++;
         const w = a.w || defCol;
-        parts.push(`<col min="${keys[i] + 1}" max="${keys[j] + 1}" width="${+(w / 7).toFixed(6)}"${a.w ? ' customWidth="1"' : ""}${a.s ? ` style="${a.s}"` : ""}/>`);
+        parts.push(`<col min="${keys[i] + 1}" max="${keys[j] + 1}" width="${+(w / 7).toFixed(6)}"${a.w ? ' customWidth="1"' : ""}${a.s ? ` style="${a.s}"` : ""}${a.h ? ' hidden="1"' : ""}/>`);
         i = j + 1;
       }
       out += `<cols>${parts.join("")}</cols>`;
     }
     // rows and cells
     out += "<sheetData>";
-    const rowsToWrite = new Set(cells.map(c => c[0])); for (const r of rowSize.keys()) rowsToWrite.add(r); for (const r of rowStyle.keys()) rowsToWrite.add(r);
+    const rowsToWrite = new Set(cells.map(c => c[0])); for (const r of rowSize.keys()) rowsToWrite.add(r); for (const r of rowStyle.keys()) rowsToWrite.add(r); const hiddenRows = new Set(sh.hiddenRows || []); for (const r of hiddenRows) rowsToWrite.add(r);
     const rowList = [...rowsToWrite].sort((a, b) => a - b); let ci = 0;
     for (const r of rowList) {
-      const attrs = `r="${r + 1}"${rowSize.has(r) ? ` ht="${+(rowSize.get(r) * 0.75).toFixed(4)}" customHeight="1"` : ""}${rowStyle.has(r) ? ` s="${rowStyle.get(r)}" customFormat="1"` : ""}`;
+      const attrs = `r="${r + 1}"${rowSize.has(r) ? ` ht="${+(rowSize.get(r) * 0.75).toFixed(4)}" customHeight="1"` : ""}${rowStyle.has(r) ? ` s="${rowStyle.get(r)}" customFormat="1"` : ""}${hiddenRows.has(r) ? ' hidden="1"' : ""}`;
       let row = "";
       while (ci < cells.length && cells[ci][0] === r) {
         const [, c, cell] = cells[ci++], s = cell.s ? ` s="${cell.s}"` : "", at = `r="${ref(r, c)}"${s}`;

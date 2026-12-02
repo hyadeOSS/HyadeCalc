@@ -121,6 +121,9 @@ window.HyadeCalc.strings = {
     "hc.print.scale": "Scala", "hc.print.scale-fixed": "Percentuale", "hc.print.scale-width": "Adatta alla larghezza", "hc.print.scale-page": "Adatta a una pagina", "hc.print.area": "Cosa stampare", "hc.print.margins": "Margini (cm)",
     "hc.print.repeat": "Ripeti le prime righe", "hc.print.header": "Intestazione", "hc.print.footer": "Piè di pagina", "hc.print.codes": "In intestazione e piè di pagina: &P pagina, &N pagine, &D data, &S nome foglio, &F nome file.",
     "hc.print.gridlines": "Stampa la griglia", "hc.print.center": "Centra orizzontalmente", "hc.print.pdf": "Salva come PDF…", "hc.print.print": "Stampa", "hc.print.failed": "Non sono riuscito a stampare",
+    "hc.struct.refused": "Non si può fare: sposterebbe dei dati oltre la fine del foglio.", "hc.struct.select-first": "Seleziona prima intere righe o colonne (clicca su un numero di riga o su una lettera di colonna).",
+    "hc.struct.ins-above": "Inserisci righe sopra", "hc.struct.ins-below": "Inserisci righe sotto", "hc.struct.ins-left": "Inserisci colonne a sinistra", "hc.struct.ins-right": "Inserisci colonne a destra",
+    "hc.struct.del-rows": "Elimina righe", "hc.struct.del-cols": "Elimina colonne", "hc.struct.hide-rows": "Nascondi righe", "hc.struct.hide-cols": "Nascondi colonne", "hc.struct.show-rows": "Mostra righe nascoste", "hc.struct.show-cols": "Mostra colonne nascoste",
     "hc.time.minutes": "{n} min fa",
     "hc.time.hours": "{n} h fa",
     "hc.time.days": "{n} g fa"

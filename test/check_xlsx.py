@@ -35,6 +35,11 @@ if os.path.exists(f):
     ok(abs(ws.page_margins.top - 2 / 2.54) < 0.01, f"top margin {ws.page_margins.top}")
     ok("Report &A" in (ws.oddHeader.center.text or ""), f"header {ws.oddHeader.center.text}")
     ok(wb["Plain"].page_setup.scale == 80, "scale 80")
+f = os.path.join(d, "hidden.xlsx")
+if os.path.exists(f):
+    ws = openpyxl.load_workbook(f).worksheets[0]
+    ok(ws.row_dimensions[2].hidden and ws.row_dimensions[6].hidden and not ws.row_dimensions[1].hidden, "hidden rows seen by openpyxl")
+    ok(ws.column_dimensions["B"].hidden and ws.column_dimensions["C"].hidden, "hidden columns seen by openpyxl")
 # LibreOffice: open, recalc and convert to CSV and PDF
 soffice = subprocess.run("which soffice libreoffice", shell=True, capture_output=True, text=True).stdout.split()
 if soffice:

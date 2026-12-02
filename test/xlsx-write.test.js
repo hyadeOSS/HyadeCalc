@@ -61,6 +61,11 @@ const roundTrip = async (doc) => { const { bytes, report } = await W.write(doc, 
     const got = wb.sheet(0).page; eq([got.paper, got.landscape, got.scale.mode, got.header, got.footer, got.repeatRows, got.gridlines], ["A3", true, "width", "Report &S", "&P / &N", 2, true]);
     eq(got.area, page.area); eq([got.margins.t, got.margins.l], [2, 1]); eq(wb.sheet(1).page.scale, { mode: "fixed", pct: 80 });
   });
+  await test("hidden rows and columns survive a round trip", async () => {
+    const doc = { sheets: [{ name: "S", cells: { A1: { v: 1 }, B2: { v: 2 }, C3: { v: 3 } }, hiddenRows: [1, 5], hiddenCols: [1, 2], cols: { "1": 120 } }] };
+    const { bytes, wb } = await roundTrip(doc); fs.writeFileSync(path.join(out, "hidden.xlsx"), bytes);
+    eq(wb.sheet(0).rows.hiddenList(), [1, 5]); eq(wb.sheet(0).cols.hiddenList(), [1, 2]); eq(wb.sheet(0).cols.shownSize(1), 120);
+  });
   await test("empty workbook still gives a valid package", async () => {
     const { bytes } = await W.write({ sheets: [] }, { JSZip }); const z = await JSZip.loadAsync(bytes);
     for (const p of ["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/styles.xml", "xl/worksheets/sheet1.xml"]) assert.ok(z.file(p), p);

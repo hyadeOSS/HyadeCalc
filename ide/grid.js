@@ -436,8 +436,8 @@
     if (h.kind === "col-edge") { drag = { kind: "resize-col", c: h.c, start: event.clientX, before: sheet().cols.size(h.c) }; event.preventDefault(); return; }
     if (h.kind === "row-edge") { drag = { kind: "resize-row", r: h.r, start: event.clientY, before: sheet().rows.size(h.r) }; event.preventDefault(); return; }
     if (h.kind === "corner") { setSelection({ r: 0, c: 0 }, { r: MAX_ROWS - 1, c: MAX_COLS - 1 }, true); return; }
-    if (h.kind === "col") { drag = { kind: "cols", from: h.c }; setSelection(event.shiftKey ? anchor : { r: 0, c: h.c }, { r: MAX_ROWS - 1, c: h.c }); if (event.shiftKey) setSelection({ r: 0, c: anchor.c }, { r: MAX_ROWS - 1, c: h.c }); return; }
-    if (h.kind === "row") { drag = { kind: "rows", from: h.r }; setSelection(event.shiftKey ? anchor : { r: h.r, c: 0 }, { r: h.r, c: MAX_COLS - 1 }); if (event.shiftKey) setSelection({ r: anchor.r, c: 0 }, { r: h.r, c: MAX_COLS - 1 }); return; }
+    if (h.kind === "col") { drag = { kind: "cols", from: h.c }; setSelection(event.shiftKey ? anchor : { r: 0, c: h.c }, { r: MAX_ROWS - 1, c: h.c }, true); if (event.shiftKey) setSelection({ r: 0, c: anchor.c }, { r: MAX_ROWS - 1, c: h.c }, true); return; }
+    if (h.kind === "row") { drag = { kind: "rows", from: h.r }; setSelection(event.shiftKey ? anchor : { r: h.r, c: 0 }, { r: h.r, c: MAX_COLS - 1 }, true); if (event.shiftKey) setSelection({ r: anchor.r, c: 0 }, { r: h.r, c: MAX_COLS - 1 }, true); return; }
     drag = { kind: "cells" };
     if (event.shiftKey) setSelection(anchor, { r: h.r, c: h.c }); else setSelection({ r: h.r, c: h.c });
   });
@@ -673,7 +673,7 @@
   G.undo = () => { const g = G.wb.undo(); if (g) afterHistory(g); return !!g; };
   G.redo = () => { const g = G.wb.redo(); if (g) afterHistory(g); return !!g; };
   function afterHistory(group) {
-    if (group.sizes && group.sizes.length) layout();
+    if ((group.sizes && group.sizes.length) || group.struct || (group.hides && group.hides.length)) layout();
     if ((group.merges && group.merges.length) || (group.freezes && group.freezes.length)) setSelection({ ...anchor }, null, true);
     const first = group.cells && group.cells[0];
     if (first && first.sheet === G.sheetIndex) setSelection({ r: first.r, c: first.c });
@@ -704,6 +704,37 @@
     return true;
   };
   G.freeze = () => ({ ...sheet().freeze });
+  // ---- inserting, deleting and hiding rows and columns
+  const afterStructure = () => { scroll.focus({ preventScroll: true }); layout(); setSelection({ ...anchor }, { ...focus }, true); G.onChange(); invalidate(); G.onSelection(G.sel, anchor); };
+  G.structure = (axis, kind, index, count) => {
+    if (G.editing && !commitEdit(0, 0)) return false;
+    const ok = G.wb.structure(G.sheetIndex, axis, kind, index, count);
+    if (!ok) { HC.toast("warn", HC.t("hc.struct.refused", "That can't be done: it would push data off the end of the sheet.")); return false; }
+    afterStructure(); return true;
+  };
+  G.setHidden = (axis, indices, hidden) => { const ok = G.wb.setHidden(G.sheetIndex, axis, indices, hidden); if (ok) afterStructure(); return ok; };
+  // the whole rows / columns the selection covers, or null
+  G.wholeSelection = () => { const s = rect(); if (s.c1 === 0 && s.c2 === MAX_COLS - 1) return { axis: "rows", a: s.r1, b: s.r2 }; if (s.r1 === 0 && s.r2 === MAX_ROWS - 1) return { axis: "cols", a: s.c1, b: s.c2 }; return null; };
+  scroll.addEventListener("contextmenu", event => {
+    const p = pointer(event); if (inScrollbar(p)) return;
+    const h = hit(p); if (h.kind !== "row" && h.kind !== "col") return;
+    event.preventDefault();
+    if (G.editing && !commitEdit(0, 0)) return;
+    const rows = h.kind === "row", idx = rows ? h.r : h.c, sel = G.wholeSelection();
+    let a = idx, b = idx;
+    if (sel && sel.axis === (rows ? "rows" : "cols") && idx >= sel.a && idx <= sel.b) { a = sel.a; b = sel.b; }
+    else if (rows) setSelection({ r: idx, c: 0 }, { r: idx, c: MAX_COLS - 1 }, true); else setSelection({ r: 0, c: idx }, { r: MAX_ROWS - 1, c: idx }, true);
+    const axis = rows ? "rows" : "cols", n = b - a + 1, t = HC.t, ax = sheet()[axis];
+    const hiddenAround = []; for (let i = Math.max(0, a - 1); i <= b + 1; i++) if (ax.isHidden(i)) hiddenAround.push(i);
+    HC.menu({ x: event.clientX, y: event.clientY }, [
+      { icon: rows ? "keyboard_double_arrow_up" : "keyboard_double_arrow_left", label: rows ? t("hc.struct.ins-above", "Insert rows above") : t("hc.struct.ins-left", "Insert columns left"), action: () => G.structure(axis, "insert", a, n) },
+      { icon: rows ? "keyboard_double_arrow_down" : "keyboard_double_arrow_right", label: rows ? t("hc.struct.ins-below", "Insert rows below") : t("hc.struct.ins-right", "Insert columns right"), action: () => G.structure(axis, "insert", b + 1, n) },
+      { icon: "delete", label: rows ? t("hc.struct.del-rows", "Delete rows") : t("hc.struct.del-cols", "Delete columns"), kbd: "Ctrl+-", danger: true, action: () => G.structure(axis, "delete", a, n) },
+      "-",
+      { icon: "visibility_off", label: rows ? t("hc.struct.hide-rows", "Hide rows") : t("hc.struct.hide-cols", "Hide columns"), action: () => { const list = []; for (let i = a; i <= b; i++) list.push(i); G.setHidden(axis, list, true); } },
+      { icon: "visibility", label: rows ? t("hc.struct.show-rows", "Show hidden rows") : t("hc.struct.show-cols", "Show hidden columns"), disabled: !hiddenAround.length, action: () => G.setHidden(axis, hiddenAround, false) }
+    ]);
+  });
   // for the layer of images and charts above the grid
   G.geom = {
     HEAD_W, HEAD_H, colX, rowY, colAt, rowAt, scroll, view: () => ({ w: viewW, h: viewH }),
