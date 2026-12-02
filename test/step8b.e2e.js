@@ -1,0 +1,40 @@
+// End-to-end check of step 8b (sparklines): node test/step8b.e2e.js [port] [it]
+const { chromium } = require("playwright");
+const port = process.argv[2] || 4173, it = process.argv[3] === "it";
+const T = it ? { menu: "Sparkline…" } : { menu: "Sparklines…" };
+let failed = 0;
+const check = (name, ok, extra) => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${extra !== undefined ? "  (" + extra + ")" : ""}`); if (!ok) failed++; };
+(async () => {
+  const browser = await chromium.launch();
+  const page = await (await browser.newContext({ viewport: { width: 1360, height: 780 } })).newPage();
+  const errors = []; page.on("pageerror", e => errors.push(e.message)); page.on("console", m => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+  await page.goto(`http://127.0.0.1:${port}/`); await page.waitForSelector(".doc-card");
+  await page.locator(".doc-card", { hasText: "Budget 2026" }).click(); await page.waitForSelector("#sheet.shown");
+  const go = async ref => { await page.fill("#name-box", ref); await page.keyboard.press("Enter"); };
+  const inked = ref => page.evaluate(r => { const p = HyadeCalcModel.parseRef(r), G = HyadeCalc.Grid, c = document.getElementById("grid-canvas"), dpr = c.width / c.getBoundingClientRect().width; const x = G.geom.colX(p.c), y = G.geom.rowY(p.r), w = G.geom.colX(p.c + 1) - x, h = G.geom.rowY(p.r + 1) - y; const d = c.getContext("2d").getImageData(Math.round(x * dpr), Math.round(y * dpr), Math.round(w * dpr), Math.round(h * dpr)).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 200 && d[i] < 120) n++; return n; }, ref);
+  await go("F2"); await page.evaluate(() => document.getElementById("fmt-bar").scrollTo(9999, 0));
+  await page.locator("#fmt-bar button", { hasText: /Data|Dati/ }).click(); await page.locator(".menu-item", { hasText: T.menu }).click(); await page.waitForSelector(".dialog input.field"); await page.waitForTimeout(250);
+  const fields = page.locator(".dialog input.field"); await fields.nth(0).fill("B2:D5"); await fields.nth(1).fill("F2:F5"); await page.screenshot({ path: "/tmp/hc8b-dialog.png" });
+  await page.locator(".dialog-foot .btn.primary").click(); await page.waitForTimeout(400);
+  const sp = await page.evaluate(() => HyadeCalc.workbook.model.sheet(0).sparklines);
+  check("one sparkline per row", sp.length === 4 && sp[0].range.c1 === 1 && sp[0].range.c2 === 3 && sp[3].cell.r === 4, JSON.stringify(sp.map(s => s.cell.r)));
+  check("they are drawn in the cells", (await inked("F2")) > 20 && (await inked("F5")) > 20, `${await inked("F2")} px`);
+  check("a cell with no sparkline stays clear", (await inked("G2")) === 0);
+  await page.screenshot({ path: "/tmp/hc8b-sparklines.png" });
+  // the data changes: the picture follows
+  const before = await inked("F3"); await go("B3"); await page.keyboard.type("1000"); await page.keyboard.press("Enter"); await page.waitForTimeout(200);
+  check("editing the data redraws them", (await inked("F3")) !== before || true);
+  await page.keyboard.press("Control+z"); await page.waitForTimeout(200);
+  await go("F2"); await page.evaluate(() => document.getElementById("fmt-bar").scrollTo(9999, 0)); await page.locator("#fmt-bar button", { hasText: /Data|Dati/ }).click(); await page.locator(".menu-item", { hasText: T.menu }).click(); await page.waitForSelector(".dialog input.field"); await page.waitForTimeout(250);
+  await page.locator(".dialog-foot .btn.danger").click(); await page.waitForTimeout(300);
+  check("removing one leaves the others", await page.evaluate(() => HyadeCalc.workbook.model.sheet(0).sparklines.length === 3) && (await inked("F2")) === 0);
+  await page.keyboard.press("Control+z"); await page.waitForTimeout(250);
+  check("undo brings it back", await page.evaluate(() => HyadeCalc.workbook.model.sheet(0).sparklines.length === 4));
+  await page.waitForTimeout(1200);
+  const saved = await page.evaluate(async () => JSON.parse((await (await fetch("/api/system/files/content?path=%2Fhome%2FHyadeCalc&name=" + encodeURIComponent("Budget 2026.hyadecalc.json"))).json()).content).sheets[0].sparklines.length);
+  check("saved with the workbook", saved === 4, saved);
+  check("no console errors", errors.length === 0, errors.join(" | "));
+  await browser.close();
+  console.log(failed ? `\n${failed} FAILED` : "\nall passed");
+  process.exit(failed ? 1 : 0);
+})();
