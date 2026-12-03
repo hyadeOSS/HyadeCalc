@@ -1,6 +1,7 @@
 /* HyadeCalc: a spreadsheet in hyadeOS's glass style. Dark and light, one accent, quiet motion.
    Lines and focus rings are box-shadows, never borders or outlines. */
 :root {
+  color-scheme: dark;   /* without it the desktop paints an opaque white canvas under the window */
   --accent: var(--mw-accent, #22b07d);
   --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
   --accent-glow: color-mix(in srgb, var(--accent) 45%, transparent);
@@ -29,6 +30,7 @@
   --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
 }
 :root[data-theme="light"] {
+  color-scheme: light;
   --ink: 0, 0, 0;
   --shade: 255, 255, 255;
   --wash: rgba(244, 248, 246, 0.5);
@@ -140,7 +142,7 @@ input, textarea, select { border: 0; }
 .row-more { opacity: 0; }
 .doc-row:hover .row-more, .doc-row:focus-within .row-more { opacity: 1; }
 .empty { margin: auto; max-width: 360px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 40px 0; color: var(--text-2); }
-.empty .ms { font-size: 46px; color: var(--accent); }
+.empty > .ms { font-size: 46px; color: var(--accent); }
 .empty b { font-size: 16px; color: var(--text); font-weight: 600; }
 .tips { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 .tool-empty { color: var(--text-3); padding: 14px 4px; }
